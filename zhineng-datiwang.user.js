@@ -1,17 +1,16 @@
 // ==UserScript==
 // @name         智能答题王
 // @namespace    https://aitwo.icu/dt/independent
-// @version      1.0.0
-// @description  智能答题王：自动识别并作答当前页面试题，支持自动答题、自动跳转、跳过已作答与无答案随机作答；悬浮球与面板可自由拖动，支持浅色/深色主题，头部显示账号与积分；支持用户填写三方 OpenAI 兼容 API 并自动识别模型，未配置时由系统云端 AI 兜底；本地缓存、云端题库与一之题库代理，覆盖 40+ 继续教育平台。只作答，不自动交卷。
+// @version      1.0.2
+// @description  全平台网课答题助手，一键解析当前页面试题并获取答案，支持作业 / 考试 / 章节测验的自动收录与答题。已适配【超星学习通、知到智慧树、中国大学MOOC、职教云·智慧职教、云班课、国家开放大学、广东开放大学、上海开放大学、江苏开放大学、云南开放大学、四川开放大学、云上河开、安徽继续教育、河南继续教育、武汉理工继续教育、东北财经大学成教、芯位教育、青书学堂、优课在线UOOC、西财在线、华医网、麦能网、良师在线、川农在线、成教云、电大中专、京人平台、北京联大学堂、绎通继教云、继教云、继教在线、学起Plus、日照专业技术人员继续教育、亿学宝、文顶在线、柠檬文才、春风雨、出头系统、云幕学苑、21tb、168网校、learnin、广西自考助学、UMU互动平台】等 40+ 平台，更多平台持续适配中... 答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。
 // @author       aitwo.icu
 // @license      MIT
 // @homepageURL  https://aitwo.icu/dt/
 // @supportURL   https://aitwo.icu/dt/feedback.html
-// @updateURL    https://aitwo.icu/dt/independent.user.js
-// @downloadURL  https://aitwo.icu/dt/independent.user.js
 // @icon         https://aitwo.icu/dt/assets/icon-128.png?v=1.0.0
 // @antifeature  payment  脚本包含积分充值与付费题库/AI 功能
 // @antifeature  membership  部分云端功能需要登录账号
+// @antifeature  tracking  答题结果会自动上传到 aitwo.icu 题库，可在设置中关闭
 // @tag          智能答题王
 // @tag          网课
 // @tag          答题助手
@@ -301,12 +300,12 @@
   App.meta = {
     name: '智能答题王',
     edition: '独立版',
-    version: '1.0.0',
+    version: '1.0.2',
     author: 'aitwo.icu',
     homepage: 'https://aitwo.icu/dt/',
     updateFile: 'independent.user.js',
     description:
-      '智能答题王：自动识别当前页面试题并填写，支持自动答题、自动跳转、跳过已作答与无答案随机作答；悬浮球与面板可自由拖动，支持浅色/深色主题，头部实时显示账号与积分；支持填写自己的三方 OpenAI 兼容 API 并自动识别模型，未配置时由系统云端 AI 兜底；本地缓存、云端题库与一之题库代理，覆盖 40+ 网课与继续教育平台。只填写答案，不自动交卷。',
+      '智能答题王：自动识别当前页面试题并填写，支持自动答题、自动跳转、跳过已作答与无答案随机作答；悬浮球与面板可自由拖动，支持浅色/深色主题，头部实时显示账号与积分；支持填写自己的三方 OpenAI 兼容 API，未配置时由系统云端 AI 兜底；本地缓存、云端题库与一之题库代理，覆盖 40+ 网课与继续教育平台。只填写答案，不自动交卷。答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。',
     disclaimer: '本脚本仅供学习研究，请勿用于非法用途；提交前请自行核对答案。',
   };
   App.utils = {
@@ -3833,7 +3832,7 @@ button, input, select, textarea { font: inherit; }
         el(
           'div',
           'inline-note',
-          '修改后立即生效，对当前页面的答题也起作用。填写后优先使用你的 OpenAI 兼容三方 API，不扣除系统积分；三项全部填写才生效，留空或未填完整时由系统云端 AI 自动兜底。密钥仅保存在本机脚本存储，并随答题请求经自建后端临时转发。'
+          '修改后立即生效，对当前页面的答题也起作用。填写后优先使用你的 OpenAI 兼容三方 API，不扣除系统积分；三项全部填写才生效，留空或未填完整时由系统云端 AI 自动兜底。密钥仅保存在本机脚本存储，并会随答题请求发送到当前后端地址（默认 https://aitwo.icu/dt）中转；如不希望提供三方 Key，可留空使用系统云端 AI。'
         )
       );
       const fcb = el('div', 'field');
@@ -4102,7 +4101,7 @@ button, input, select, textarea { font: inherit; }
       this.settingAutoApply = c1.input;
       answerCard.appendChild(c1.label);
 
-      const c2 = mkCheck('autoCollect', '自动收录题目', '答题成功后把题目与答案回传到题库', true);
+      const c2 = mkCheck('autoCollect', '自动收录题目', '答题结果会自动上传到 aitwo.icu 题库（可在此关闭）', true);
       this.settingAutoCollect = c2.input;
       answerCard.appendChild(c2.label);
 
@@ -4295,7 +4294,7 @@ button, input, select, textarea { font: inherit; }
       lr.appendChild(mkLink('充值积分', 'recharge.html'));
       lr.appendChild(mkLink('官网首页', ''));
       linksCard.appendChild(lr);
-      linksCard.appendChild(el('div', 'mini-note', '脚本只填写答案，不自动交卷；主观题、图片题与验证码请人工核对。所有云端请求仅发往上方填写的后端地址。'));
+      linksCard.appendChild(el('div', 'mini-note', '脚本只填写答案，不自动交卷；主观题、图片题与验证码请人工核对。答题结果会自动上传到 aitwo.icu 题库，可在「设置 → 自动收录题目」关闭；登录时的用户名密码、API Key 及三方 API Key 会明确发送到你配置的后端地址。'));
       this.paneAbout.appendChild(linksCard);
     }
 
@@ -4348,6 +4347,7 @@ button, input, select, textarea { font: inherit; }
 
       const card = el('div', 'card');
       card.appendChild(el('div', 'card-title', '登录账号'));
+      card.appendChild(el('div', 'inline-note', '登录时会将你输入的用户名和密码发送到当前后端地址（默认 https://aitwo.icu/dt）进行验证，密码不会保存到本地脚本存储；请只使用你信任的后端地址。'));
       const fu = el('div', 'field');
       fu.appendChild(el('label', null, '用户名'));
       this.loginUser = el('input', 'input');
@@ -4401,7 +4401,7 @@ button, input, select, textarea { font: inherit; }
       links.appendChild(mkLink('充值积分', 'recharge.html'));
       links.appendChild(mkLink('个人中心', 'account.html'));
       keyCard.appendChild(links);
-      keyCard.appendChild(el('div', 'mini-note', '账号与积分保存在你的自建后端，不保存密码到脚本里。'));
+      keyCard.appendChild(el('div', 'mini-note', '使用账号或 API Key 登录时，凭据会发送到当前后端地址验证；账号与积分保存在你的自建后端，密码不会保存到本地脚本存储。'));
       this.paneAccount.appendChild(keyCard);
       this.paneAccount.appendChild(this.buildLogsCard());
     }
