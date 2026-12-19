@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         智能答题王
 // @namespace    https://aitwo.icu/dt/independent
-// @version      1.0.3
+// @version      2.7.0
 // @description  全平台网课答题助手，一键解析当前页面试题并获取答案，支持作业 / 考试 / 章节测验的自动收录与答题。已适配【超星学习通、知到智慧树、中国大学MOOC、职教云·智慧职教、云班课、国家开放大学、广东开放大学、上海开放大学、江苏开放大学、云南开放大学、四川开放大学、云上河开、安徽继续教育、河南继续教育、武汉理工继续教育、东北财经大学成教、芯位教育、青书学堂、优课在线UOOC、西财在线、华医网、麦能网、良师在线、川农在线、成教云、电大中专、京人平台、北京联大学堂、绎通继教云、继教云、继教在线、学起Plus、日照专业技术人员继续教育、亿学宝、文顶在线、柠檬文才、春风雨、出头系统、云幕学苑、21tb、168网校、learnin、广西自考助学、UMU互动平台】等 40+ 平台，更多平台持续适配中... 答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。
 // @author       aitwo.icu
 // @license      MIT
 // @homepageURL  https://aitwo.icu/dt/
 // @supportURL   https://aitwo.icu/dt/feedback.html
-// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=1.0.0
+// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.0
 // @antifeature  payment  脚本包含积分充值与付费题库/AI 功能
 // @antifeature  membership  部分云端功能需要登录账号
 // @antifeature  tracking  答题结果会自动上传到 aitwo.icu 题库，可在设置中关闭
@@ -300,7 +300,7 @@
   App.meta = {
     name: '智能答题王',
     edition: '独立版',
-    version: '1.0.3',
+    version: '2.7.0',
     author: 'aitwo.icu',
     homepage: 'https://aitwo.icu/dt/',
     updateFile: 'independent.user.js',
@@ -1929,7 +1929,7 @@
     extractInputs(node) {
       const result = [];
       const seen = new Set();
-      const push = (el, kind) => {
+      const push = (el, kind, frame) => {
         if (!el || seen.has(el)) return;
         if (el.disabled) return;
         const type = String(el.getAttribute && el.getAttribute('type') || '').toLowerCase();
@@ -1937,7 +1937,7 @@
         const placeholder = `${el.getAttribute && el.getAttribute('placeholder') || ''} ${el.className || ''}`;
         if (/search|搜索/.test(placeholder)) return;
         seen.add(el);
-        result.push({ el, kind });
+        result.push(frame ? { el, kind, frame } : { el, kind });
       };
       node.querySelectorAll('textarea').forEach((el) => push(el, 'textarea'));
       node.querySelectorAll('input').forEach((el) => {
@@ -1945,7 +1945,19 @@
         if (type === 'text' || type === 'number' || !el.getAttribute('type')) push(el, 'text');
       });
       node.querySelectorAll('[contenteditable="true"], [contenteditable=""]').forEach((el) => push(el, 'editable'));
-      return result.slice(0, 20);
+      // 富文本编辑器（UEditor / 学习通主观题等）经常把可编辑区域放在同源 iframe 中，隐藏 textarea 只是提交载体
+      node.querySelectorAll('iframe').forEach((frame) => {
+        try {
+          const doc = frame.contentDocument;
+          if (!doc) return;
+          const body = doc.body;
+          if (!body) return;
+          const editable = doc.querySelector('[contenteditable="true"], [contenteditable=""]');
+          if (editable) push(editable, 'editable', frame);
+          else if (body.isContentEditable || doc.designMode === 'on') push(body, 'editable', frame);
+        } catch {}
+      });
+      return result.slice(0, 30);
     }
 
     parseQuestion(node, index) {
@@ -2019,6 +2031,113 @@
       } catch {}
     }
 
+    toEditorHtml(text) {
+      return String(text || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\r\n/g, '\n')
+        .replace(/\n/g, '<br>');
+    }
+
+    writeEditable(el, text) {
+      if (!el) return false;
+      const doc = el.ownerDocument;
+      const win = doc && doc.defaultView;
+      const html = this.toEditorHtml(text);
+      try {
+        if (win && win.focus) win.focus();
+        if (el.focus) el.focus();
+      } catch {}
+      let ok = false;
+      try {
+        if (el.tagName === 'BODY' || el.isContentEditable || el.getAttribute('contenteditable') !== null) {
+          el.innerHTML = html;
+          ok = true;
+        } else {
+          el.textContent = text;
+          ok = true;
+        }
+      } catch {
+        try {
+          el.textContent = text;
+          ok = true;
+        } catch {}
+      }
+      try {
+        if (el.innerHTML !== html && !/^<br\s*\/?>$/i.test(el.innerHTML || '')) {
+          // 某些编辑器会过滤 innerHTML 或延迟渲染，改用文本节点写入
+          if (!String(el.textContent || '').trim()) {
+            el.textContent = text;
+            ok = true;
+          }
+        }
+      } catch {}
+      this.dispatchInput(el);
+      try {
+        const view = doc && doc.defaultView;
+        const Ev = (view && view.Event) || Event;
+        if (doc) doc.dispatchEvent(new Ev('input', { bubbles: true, composed: true }));
+      } catch {}
+      return ok;
+    }
+
+    syncRichEditors(node, text) {
+      if (!node) return false;
+      const html = this.toEditorHtml(text);
+      const win = (node.ownerDocument && node.ownerDocument.defaultView) || global;
+      if (!win) return false;
+      const inScope = (ed) => {
+        if (!ed) return false;
+        const cands = [ed.container, ed.textarea, ed.iframe, ed.iframeElement, ed.contentAreaContainer, ed.element];
+        for (const c of cands) {
+          const dom = c && (c[0] || c);
+          if (!dom || dom.nodeType !== 1) continue;
+          if (dom === node || node.contains(dom) || dom.contains(node)) return true;
+        }
+        return false;
+      };
+      let hit = false;
+      const run = (ed, kind) => {
+        if (!ed || !inScope(ed)) return;
+        try {
+          if (kind === 'ue' || kind === 'um') {
+            if (typeof ed.setContent === 'function') ed.setContent(html);
+            if (typeof ed.sync === 'function') ed.sync();
+            hit = true;
+          } else if (kind === 'tinymce') {
+            if (typeof ed.setContent === 'function') ed.setContent(html);
+            if (typeof ed.save === 'function') ed.save();
+            else if (typeof ed.fire === 'function') ed.fire('change');
+            hit = true;
+          } else if (kind === 'ckeditor') {
+            if (typeof ed.setData === 'function') ed.setData(html);
+            if (typeof ed.updateElement === 'function') ed.updateElement();
+            hit = true;
+          }
+        } catch {}
+      };
+      try {
+        for (const lib of [['UE', 'ue'], ['UM', 'um']]) {
+          const api = win[lib[0]];
+          const inst = api && api.instants;
+          if (inst && typeof inst === 'object') {
+            Object.keys(inst).forEach((k) => run(inst[k], lib[1]));
+          }
+        }
+      } catch {}
+      try {
+        const tinymce = win.tinymce;
+        const eds = tinymce && (tinymce.editors || (tinymce.get && tinymce.get() ? [tinymce.get()] : []));
+        if (Array.isArray(eds)) eds.forEach((ed) => run(ed, 'tinymce'));
+      } catch {}
+      try {
+        const ck = win.CKEDITOR && win.CKEDITOR.instances;
+        if (ck && typeof ck === 'object') Object.keys(ck).forEach((k) => run(ck[k], 'ckeditor'));
+      } catch {}
+      return hit;
+    }
+
     applyAnswer(q, rawAnswer) {
       const canonical = answer.normalizeAnswer(q, rawAnswer);
       if (!canonical.length) return { applied: false, reason: '答案为空' };
@@ -2089,34 +2208,54 @@
       if (type === '2' || type === '4') {
         const controls = (q.inputs || []).filter((it) => it && it.el);
         if (!controls.length) {
+          const syncedOnly = this.syncRichEditors(q.element, canonical.join('\n'));
+          if (syncedOnly) return { applied: true, mode: type === '2' ? 'fill' : 'short', count: 1 };
           return { applied: false, reason: '未找到文本框或输入框' };
         }
+        const hasRichFrame = Boolean(
+          q.element &&
+            Array.from(q.element.querySelectorAll('iframe')).some((frame) => {
+              const cls = `${frame.className || ''} ${frame.id || ''} ${(frame.parentElement && frame.parentElement.className) || ''}`;
+              return /edui|ueditor|editor|rich|html/i.test(cls) || Number(frame.offsetHeight || frame.clientHeight || 0) > 50;
+            })
+        );
         let filled = 0;
         if (type === '2') {
           const values = canonical;
           const useCount = Math.min(controls.length, Math.max(1, values.length));
           for (let i = 0; i < useCount; i++) {
-            const el = controls[i].el;
+            const ctrl = controls[i];
             const val = controls.length === 1 && values.length > 1 ? values.join('；') : values[i] != null ? values[i] : '';
-            if (controls[i].kind === 'editable') {
-              el.textContent = val;
-              this.dispatchInput(el);
+            if (ctrl.kind === 'editable') {
+              if (this.writeEditable(ctrl.el, val)) filled++;
             } else {
-              this.setNativeValue(el, val);
+              this.setNativeValue(ctrl.el, val);
+              filled++;
             }
-            filled++;
           }
+          this.syncRichEditors(q.element, values.join('\n'));
         } else {
           const text = canonical.join('\n');
-          const ctrl = controls.find((c) => c.kind === 'textarea' || c.kind === 'editable') || controls[0];
-          if (!ctrl) return { applied: false, reason: '未找到可填写的输入框' };
-          if (ctrl.kind === 'editable') {
-            ctrl.el.textContent = text;
-            this.dispatchInput(ctrl.el);
-          } else {
-            this.setNativeValue(ctrl.el, text);
+          for (const ctrl of controls) {
+            if (ctrl.kind === 'editable') {
+              if (this.writeEditable(ctrl.el, text)) filled++;
+            } else if (ctrl.kind === 'textarea' || ctrl.kind === 'text') {
+              this.setNativeValue(ctrl.el, text);
+              filled++;
+            }
           }
-          filled = 1;
+          this.syncRichEditors(q.element, text);
+          const editables = controls.filter((c) => c.kind === 'editable');
+          if (editables.length) {
+            const needle = String(text).replace(/\s+/g, '').slice(0, 12);
+            const written = editables.some((c) => {
+              const actual = String(c.el.textContent || c.el.innerText || '').replace(/\s+/g, '');
+              return !needle || actual.includes(needle);
+            });
+            if (!written) return { applied: false, reason: '富文本编辑器未写入，请手动粘贴答案' };
+          } else if (hasRichFrame) {
+            return { applied: false, reason: '富文本编辑器未识别到可编辑区域，请手动粘贴答案' };
+          }
         }
         return filled
           ? { applied: true, mode: type === '2' ? 'fill' : 'short', count: filled }
@@ -3438,7 +3577,7 @@ button, input, select, textarea { font: inherit; }
       const brand = el('div', 'head-brand');
       brand.appendChild(brandMark());
       brand.appendChild(el('div', 'head-brand-title', '智能答题王'));
-      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '1.0.0')));
+      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.0')));
       row.appendChild(brand);
       const accountPill = el('div', 'head-account-pill');
       this.headUserChip = el('button', 'head-user-chip');
@@ -4192,7 +4331,7 @@ button, input, select, textarea { font: inherit; }
       nameRow.appendChild(el('span', 'about-name', meta.name || '智能答题王'));
       nameRow.appendChild(el('span', 'brand-tag', meta.edition || '独立版'));
       info.appendChild(nameRow);
-      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '1.0.0'}`));
+      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.0'}`));
       head.appendChild(info);
       infoCard.appendChild(head);
       infoCard.appendChild(el('div', 'about-desc', meta.description || '原创独立实现的智能答题王。'));
