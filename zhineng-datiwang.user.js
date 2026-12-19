@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         智能答题王
 // @namespace    https://aitwo.icu/dt/independent
-// @version      2.7.1
+// @version      2.7.2
 // @description  全平台网课答题助手，一键解析当前页面试题并获取答案，支持作业 / 考试 / 章节测验的自动收录与答题。已适配【超星学习通、知到智慧树、中国大学MOOC、职教云·智慧职教、云班课、国家开放大学、广东开放大学、上海开放大学、江苏开放大学、云南开放大学、四川开放大学、云上河开、安徽继续教育、河南继续教育、武汉理工继续教育、东北财经大学成教、芯位教育、青书学堂、优课在线UOOC、西财在线、华医网、麦能网、良师在线、川农在线、成教云、电大中专、京人平台、北京联大学堂、绎通继教云、继教云、继教在线、学起Plus、日照专业技术人员继续教育、亿学宝、文顶在线、柠檬文才、春风雨、出头系统、云幕学苑、21tb、168网校、learnin、广西自考助学、UMU互动平台】等 40+ 平台，更多平台持续适配中... 答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。
 // @author       aitwo.icu
 // @license      MIT
 // @homepageURL  https://aitwo.icu/dt/
 // @supportURL   https://aitwo.icu/dt/feedback.html
-// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.1
+// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.2
 // @antifeature  payment  脚本包含积分充值与付费题库/AI 功能
 // @antifeature  membership  部分云端功能需要登录账号
 // @antifeature  tracking  答题结果会自动上传到 aitwo.icu 题库，可在设置中关闭
@@ -300,7 +300,7 @@
   App.meta = {
     name: '智能答题王',
     edition: '独立版',
-    version: '2.7.1',
+    version: '2.7.2',
     author: 'aitwo.icu',
     homepage: 'https://aitwo.icu/dt/',
     updateFile: 'independent.user.js',
@@ -617,7 +617,10 @@
     const options = Array.isArray(q.options)
       ? q.options.map((o) => utils.normalizeKeyText(typeof o === 'string' ? o : o.text || '')).join('|')
       : '';
-    return md5(`${type}::${stem}::${options}`);
+    const matching = q && q.matching && Array.isArray(q.matching.rows)
+      ? `::${q.matching.rows.map((r) => utils.normalizeKeyText(String((r && r.desc) || ''))).join('|')}`
+      : '';
+    return md5(`${type}::${stem}::${options}${matching}`);
   }
 
   function createStorage() {
@@ -712,6 +715,7 @@
     '7': '计算题',
     '8': '其他',
     '15': '阅读理解',
+    matching: '匹配题',
   };
 
   const TRUE_WORDS = ['对', '正确', '真', 'true', 't', '√', '✓', '1', '是', 'yes', 'y', 'right', 'correct'];
@@ -774,9 +778,178 @@
   }
 
   function optionTextsOf(q) {
-    return (q && Array.isArray(q.options) ? q.options : []).map((o) =>
+    const base = (q && Array.isArray(q.options) ? q.options : []).map((o) =>
       typeof o === 'string' ? o : String((o && (o.text || o.label || o.value)) || '')
     );
+    if (q && String(q.type) === 'matching' && q.matching && Array.isArray(q.matching.rows)) {
+      return [...q.matching.rows.map((r) => String((r && r.desc) || '')), ...base];
+    }
+    return base;
+  }
+
+  function matchingRowsOf(q) {
+    return q && q.matching && Array.isArray(q.matching.rows) ? q.matching.rows : [];
+  }
+
+  function matchingOptionsOf(q) {
+    if (q && q.matching && Array.isArray(q.matching.options) && q.matching.options.length) return q.matching.options;
+    return q && Array.isArray(q.options) ? q.options : [];
+  }
+
+  function resolveMatchingOption(q, item) {
+    const opts = matchingOptionsOf(q);
+    let raw = String(item == null ? '' : item).trim();
+    if (!raw) return null;
+    raw = raw.replace(/^\s*[\(（\[]?\d{1,2}[\)）\]]?\s*[\.、．:：)）\-—]\s*/, '').trim() || raw;
+    if (/^[A-Za-z]$/.test(raw)) {
+      const idx = raw.toUpperCase().charCodeAt(0) - 65;
+      if (idx >= 0 && idx < opts.length) return opts[idx];
+    }
+    const norm = (s) => utils.normalizeKeyText(String(s || '')).toLowerCase();
+    const rawNorm = norm(raw);
+    if (!rawNorm) return null;
+    let found = opts.find((o) => o && String(o.id != null ? o.id : '').trim() === raw);
+    if (found) return found;
+    found = opts.find((o) => norm(o && o.text) === rawNorm);
+    if (found) return found;
+    found = opts.find((o) => o && o.letter && norm(o.letter) === rawNorm);
+    if (found) return found;
+    if (rawNorm.length >= 2) {
+      found = opts.find((o) => {
+        const no = norm(o && o.text);
+        if (!no || no.length < 2) return false;
+        return no === rawNorm || rawNorm.includes(no) || no.includes(rawNorm);
+      });
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function normalizeMatchingInput(q, input) {
+    const rows = matchingRowsOf(q);
+    const finish = (arr) => {
+      const out = [];
+      for (const it of Array.isArray(arr) ? arr : []) {
+        if (it == null) continue;
+        const s = String(it).trim();
+        if (!s) continue;
+        const opt = resolveMatchingOption(q, s);
+        out.push(opt ? String(opt.text || '') : s);
+      }
+      return out;
+    };
+
+    if (typeof input === 'string') {
+      const t = input.trim();
+      if (!t) return [];
+      if (t[0] === '[' || t[0] === '{' || t[0] === '"') {
+        const parsed = utils.safeJsonParse(t, null);
+        if (parsed !== null) return normalizeMatchingInput(q, parsed);
+      }
+      const numbered = new Array(rows.length || 0).fill('');
+      let gotNumbered = false;
+      const re = /^(?:第?\s*)?(\d{1,2})\s*[\.、．:：)）\-—]\s*(.+)$/;
+      for (const line of t.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
+        const mm = line.match(re);
+        if (!mm) continue;
+        const idx = parseInt(mm[1], 10) - 1;
+        if (idx >= 0 && (!rows.length || idx < rows.length)) {
+          numbered[idx] = mm[2].trim();
+          gotNumbered = true;
+        }
+      }
+      if (gotNumbered) return finish(numbered);
+      const plainLines = t.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      if (plainLines.length > 1) return finish(plainLines.map((s) => s.replace(/^[-*•]\s*/, '').trim()));
+      if (!/[\r\n]/.test(t) && /\d{1,2}\s*[\.、．:：)）\-—]\s*[A-Za-z]/.test(t)) {
+        const pairs = [];
+        const rx = /(\d{1,2})\s*[\.、．:：)）\-—]\s*([A-Za-z]{1,2})/g;
+        let mm;
+        while ((mm = rx.exec(t))) pairs[parseInt(mm[1], 10) - 1] = mm[2];
+        if (pairs.filter(Boolean).length) return finish(pairs);
+      }
+      const tokens = t.split(/\s*(?:\||;|；)\s*/).map((s) => s.trim()).filter(Boolean);
+      if (tokens.length > 1) return finish(tokens);
+      const comma = t.split(/\s*[,，]\s*/).map((s) => s.trim()).filter(Boolean);
+      if (comma.length > 1 && (!rows.length || comma.length >= rows.length)) return finish(comma);
+      const words = t.split(/\s+/).map((s) => s.trim()).filter(Boolean);
+      if (words.length > 1 && (!rows.length || words.length === rows.length)) {
+        const matchedWords = words.filter((w) => resolveMatchingOption(q, w)).length;
+        if (!rows.length || matchedWords >= Math.max(1, rows.length - 1)) return finish(words);
+      }
+      return finish([t]);
+    }
+
+    if (Array.isArray(input)) {
+      const arr = [];
+      for (const it of input) {
+        if (it && typeof it === 'object') {
+          const val = it.answer != null ? it.answer
+            : it.right != null ? it.right
+              : it.match != null ? it.match
+                : it.target != null ? it.target
+                  : it.value != null ? it.value
+                    : it.correct != null ? it.correct
+                      : it.text != null ? it.text : '';
+          const left = it.left != null ? it.left
+            : it.question != null ? it.question
+              : it.desc != null ? it.desc
+                : it.stem != null ? it.stem
+                  : it.item != null ? it.item : '';
+          if (left && rows.length) {
+            const ln = utils.normalizeKeyText(String(left));
+            const idx = rows.findIndex((r) => {
+              const rn = utils.normalizeKeyText(String((r && r.desc) || ''));
+              return rn && ln && (rn === ln || rn.includes(ln) || ln.includes(rn));
+            });
+            if (idx >= 0 && !arr[idx]) {
+              arr[idx] = String(val);
+              continue;
+            }
+          }
+          arr.push(String(val));
+        } else {
+          arr.push(String(it == null ? '' : it));
+        }
+      }
+      return finish(arr);
+    }
+
+    if (input && typeof input === 'object') {
+      if (input.answer != null) return normalizeMatchingInput(q, input.answer);
+      if (input.answers != null) return normalizeMatchingInput(q, input.answers);
+      if (input.result != null) return normalizeMatchingInput(q, input.result);
+      const keys = Object.keys(input);
+      if (rows.length && keys.length) {
+        const arr = new Array(rows.length).fill('');
+        let gotMapping = false;
+        for (const k of keys) {
+          const rawVal = input[k];
+          const val = rawVal && typeof rawVal === 'object'
+            ? (rawVal.answer != null ? rawVal.answer : rawVal.right != null ? rawVal.right : rawVal.value != null ? rawVal.value : rawVal.text != null ? rawVal.text : '')
+            : rawVal;
+          let idx = -1;
+          if (/^\d+$/.test(k)) {
+            const n = parseInt(k, 10);
+            if (n >= 1 && n <= rows.length) idx = n - 1;
+          }
+          if (idx < 0) {
+            const kn = utils.normalizeKeyText(k);
+            idx = rows.findIndex((r) => {
+              const rn = utils.normalizeKeyText(String((r && r.desc) || ''));
+              return rn && kn && (rn === kn || rn.includes(kn) || kn.includes(rn));
+            });
+          }
+          if (idx >= 0) {
+            arr[idx] = String(val == null ? '' : val);
+            gotMapping = true;
+          }
+        }
+        if (gotMapping) return finish(arr);
+      }
+      return finish(keys.map((k) => input[k]));
+    }
+    return [];
   }
 
   function splitChoiceLetters(raw) {
@@ -830,6 +1003,8 @@
     if (raw == null) return [];
     const type = String(q && q.type != null ? q.type : '0');
     const options = optionTextsOf(q);
+
+    if (type === 'matching') return normalizeMatchingInput(q, raw);
 
     let input = raw;
     if (typeof input === 'string') {
@@ -900,6 +1075,9 @@
 
   function displayAnswer(q, answer) {
     const arr = normalizeAnswer(q, answer);
+    if (String(q && q.type) === 'matching') {
+      return arr.map((x, i) => `${i + 1}. ${x}`).join(' / ');
+    }
     return arr.join(' / ');
   }
 
@@ -953,6 +1131,10 @@
     extractAiAnswer,
     normBoolWord,
     matchOptionIndexByItem,
+    matchingRowsOf,
+    matchingOptionsOf,
+    resolveMatchingOption,
+    normalizeMatchingInput,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);
 
@@ -976,12 +1158,26 @@
     '- 多选题：返回选项字母数组，例如 ["A","C"]',
     '- 判断题：返回 "正确" 或 "错误"',
     '- 填空题：按空格顺序返回字符串数组，例如 ["答案1","答案2"]',
+    '- 匹配题：返回字符串数组，按左侧待匹配项顺序给出对应的右侧答案原文（或答案池字母），数组长度与左侧项数一致，例如 ["access","potential"]',
     '- 简答题：返回一段简洁的参考答案文本',
   ].join('\n');
 
   function buildUserPrompt(q) {
-    const lines = [`题型：${answer.typeName(q.type)}`, `题干：${q.question || q.stem || ''}`];
     const opts = Array.isArray(q.options) ? q.options : [];
+    if (String(q && q.type) === 'matching' && q.matching && Array.isArray(q.matching.rows) && q.matching.rows.length) {
+      const lines = [`题型：${answer.typeName(q.type)}`, `题干：${q.question || q.stem || ''}`, '左侧待匹配项（按顺序）：'];
+      q.matching.rows.forEach((r, i) => lines.push(`${i + 1}. ${(r && r.desc) || ''}`));
+      lines.push('右侧答案池：');
+      const mopts = Array.isArray(q.matching.options) && q.matching.options.length ? q.matching.options : opts;
+      mopts.forEach((o, i) => {
+        const text = typeof o === 'string' ? o : (o && o.text) || '';
+        const letter = (o && o.letter) || String.fromCharCode(65 + i);
+        lines.push(`${letter}. ${text}`);
+      });
+      lines.push('作答要求：按左侧待匹配项顺序一一匹配右侧答案。answer 返回字符串数组，长度等于左侧项数，每项填写对应的右侧答案原文或字母，例如 ["access","potential"]');
+      return lines.join('\n');
+    }
+    const lines = [`题型：${answer.typeName(q.type)}`, `题干：${q.question || q.stem || ''}`];
     if (opts.length) {
       lines.push('选项：');
       opts.forEach((o, i) => {
@@ -1408,7 +1604,7 @@
         // 题库查询失败不阻塞一之题库与 AI 兜底
       }
 
-      if (settings.useYizhi !== false && typeof api.searchYizhi === 'function') {
+      if (String(q.type || '') !== 'matching' && settings.useYizhi !== false && typeof api.searchYizhi === 'function') {
         try {
           const yizhiRaw = await api.searchYizhi(q);
           const yizhiAns = answer.normalizeAnswer(q, yizhiRaw);
@@ -1796,6 +1992,102 @@
       return this.collectCandidateNodes();
     }
 
+    extractMatching(node) {
+      if (!node) return null;
+      let container = null;
+      try {
+        if (node.matches && node.matches('.matching-answer-box')) container = node;
+        else if (node.querySelector) container = node.querySelector('.matching-answer-box');
+      } catch {}
+      if (!container && node.querySelector) {
+        try {
+          const poolCandidate = node.querySelector('#cloneable-source, .answer-pool .pool, .answer-pool [drag-cloneable], [drag-cloneable][drag-type="from"]');
+          if (poolCandidate) container = (poolCandidate.closest && poolCandidate.closest('.matching-answer-box')) || node;
+        } catch {}
+      }
+      if (!container || !container.querySelector) return null;
+      let poolEl = null;
+      try {
+        poolEl = container.querySelector('#cloneable-source, .answer-pool .pool, .pool[drag-type="from"], [drag-cloneable][drag-type="from"]');
+      } catch {}
+      if (!poolEl) {
+        try {
+          poolEl = container.querySelector('.answer-pool');
+        } catch {}
+      }
+      if (!poolEl) return null;
+
+      const options = [];
+      const seenIds = new Set();
+      let poolNodes = [];
+      try {
+        poolNodes = Array.from(poolEl.querySelectorAll('.clone-area')).filter((el) => isVisible(el));
+      } catch {}
+      for (const el of poolNodes) {
+        const cw = el.querySelector('.content-wrapper') || el.querySelector('match-subject-info') || el;
+        let text = textOf(cw).trim();
+        if (!text) text = textOf(el).trim();
+        if (!text) continue;
+        const id = String((el.getAttribute && el.getAttribute('data-drag-node-id')) || '').trim();
+        if (id && seenIds.has(id)) continue;
+        if (id) seenIds.add(id);
+        options.push({ text, letter: String.fromCharCode(65 + options.length), id, el });
+        if (options.length >= 30) break;
+      }
+      if (!options.length) return null;
+
+      const rowEls = [];
+      try {
+        container.querySelectorAll('ul > li').forEach((li) => {
+          if (li.querySelector && li.querySelector('.list-panel.option, [drag-type="to"], [drag-cloneable][drag-type="to"]')) rowEls.push(li);
+        });
+      } catch {}
+      if (!rowEls.length) {
+        try {
+          container.querySelectorAll('.list-panel.option, [drag-type="to"]').forEach((el) => {
+            if (el.closest && el.closest('li')) rowEls.push(el.closest('li'));
+            else rowEls.push(el);
+          });
+        } catch {}
+      }
+
+      const rows = [];
+      const seenTargets = new Set();
+      for (const row of rowEls) {
+        let target = null;
+        try {
+          if (row.matches && row.matches('.list-panel.option, [drag-type="to"]')) target = row;
+          else if (row.querySelector) target = row.querySelector('.list-panel.option, [drag-cloneable][drag-type="to"], [drag-type="to"]');
+        } catch {}
+        if (!target || seenTargets.has(target)) continue;
+        seenTargets.add(target);
+        let desc = '';
+        try {
+          let descEl = row.querySelector ? row.querySelector('.list-panel:not(.option):not(.option-fill):not([drag-type="to"])') : null;
+          if (descEl) desc = textOf(descEl).trim();
+          if (!desc && row.cloneNode) {
+            const clone = row.cloneNode(true);
+            clone.querySelectorAll('.list-panel.option, [drag-type="to"], .line').forEach((x) => x.remove());
+            desc = textOf(clone).trim();
+          }
+        } catch {}
+        if (!desc || /^(信息|info|请从右侧拖入答案|please drag in answer from the right)$/i.test(desc)) continue;
+        let currentText = '';
+        let currentId = '';
+        try {
+          const clone = target.querySelector('.clone-area') || (target.matches && target.matches('.clone-area') ? target : null);
+          if (clone) {
+            currentText = textOf(clone.querySelector('.content-wrapper') || clone).trim();
+            currentId = String((clone.getAttribute && clone.getAttribute('data-drag-node-id')) || '').trim();
+          }
+        } catch {}
+        rows.push({ index: rows.length, desc, targetEl: target, currentText, currentId });
+        if (rows.length >= 30) break;
+      }
+      if (!rows.length) return null;
+      return { container, poolEl, rows, options };
+    }
+
     extractOptions(node) {
       const set = new Set();
       const selectors = [...this.optionSelectors, 'label', 'li'];
@@ -1965,6 +2257,25 @@
     }
 
     parseQuestion(node, index) {
+      const matching = this.extractMatching(node);
+      if (matching) {
+        const stem = this.extractStem(node, []);
+        const pageType = this.detectPageType();
+        return {
+          id: `dtq-${index + 1}`,
+          index,
+          pageType: pageType.code,
+          pageTypeLabel: pageType.label,
+          platform: this.name,
+          element: node,
+          question: stem,
+          options: matching.options,
+          inputs: [],
+          type: 'matching',
+          typeName: answer.typeName('matching'),
+          matching,
+        };
+      }
       const options = this.extractOptions(node);
       const inputs = this.extractInputs(node);
       const inputKinds = [];
@@ -2251,9 +2562,233 @@
       return hit;
     }
 
+    matchingRowTarget(q, row) {
+      if (row && row.targetEl && row.targetEl.isConnected) return row.targetEl;
+      const container = q && q.matching && q.matching.container;
+      if (container && container.querySelector) {
+        try {
+          const list = Array.from(container.querySelectorAll('.list-panel.option, [drag-type="to"]')).filter((el) => !(el.closest && el.closest('.answer-pool')));
+          const idx = row && typeof row.index === 'number' ? row.index : -1;
+          if (idx >= 0 && list[idx]) {
+            if (row) row.targetEl = list[idx];
+            return list[idx];
+          }
+        } catch {}
+      }
+      return (row && row.targetEl) || null;
+    }
+
+    matchingRowSelection(target) {
+      if (!target) return null;
+      let clone = null;
+      try {
+        clone = target.querySelector && target.querySelector('.clone-area');
+        if (!clone && target.matches && target.matches('.clone-area')) clone = target;
+      } catch {}
+      if (!clone) return null;
+      let text = '';
+      try {
+        const cw = clone.querySelector('.content-wrapper') || clone.querySelector('match-subject-info') || clone;
+        text = textOf(cw).trim() || textOf(clone).trim();
+      } catch {}
+      const id = String((clone.getAttribute && clone.getAttribute('data-drag-node-id')) || '').trim();
+      if (!text && !id) return null;
+      if (!text && id === '0') return null;
+      return { el: clone, text, id };
+    }
+
+    matchingRowAnswered(row, q) {
+      const target = this.matchingRowTarget(q, row);
+      const sel = this.matchingRowSelection(target);
+      if (!sel) return false;
+      if (sel.id && sel.id !== '0' && !sel.text) return true;
+      if (!sel.text) return false;
+      return !/^(?:拖入|请拖入|拖放|拖拽|drag|drop|请选择)$/i.test(sel.text.trim());
+    }
+
+    matchingPoolOptionEl(m, opt, q) {
+      const optId = String(opt && opt.id != null ? opt.id : '').trim();
+      const wantText = utils.normalizeKeyText((opt && opt.text) || '');
+      const pools = [];
+      const addPool = (el) => {
+        if (el && el.querySelector && !pools.includes(el)) pools.push(el);
+      };
+      addPool(m && m.poolEl);
+      addPool(q && q.matching && q.matching.poolEl);
+      if (q && q.element && q.element.querySelector) {
+        try {
+          addPool(q.element.querySelector('#cloneable-source, .answer-pool .pool, .pool[drag-type="from"], [drag-cloneable][drag-type="from"]'));
+        } catch {}
+      }
+      for (const pool of pools) {
+        let nodes = [];
+        try {
+          nodes = Array.from(pool.querySelectorAll('.clone-area'));
+        } catch {}
+        let hit = null;
+        if (optId) {
+          hit = nodes.find((el) => String((el.getAttribute && el.getAttribute('data-drag-node-id')) || '').trim() === optId);
+        }
+        if (!hit && wantText) {
+          hit = nodes.find((el) => {
+            const cw = el.querySelector('.content-wrapper') || el;
+            return utils.normalizeKeyText(textOf(cw).trim()) === wantText;
+          });
+        }
+        if (hit) return hit;
+      }
+      if (opt && opt.el && opt.el.isConnected) return opt.el;
+      return null;
+    }
+
+    async dragMatchingOption(sourceEl, targetEl) {
+      if (!sourceEl || !targetEl) return false;
+      const doc = targetEl.ownerDocument || (global.document || null);
+      const view = (doc && doc.defaultView) || global;
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      try {
+        if (targetEl.scrollIntoView) targetEl.scrollIntoView({ block: 'center', inline: 'nearest' });
+      } catch {}
+      await sleep(35);
+
+      const handle = (sourceEl.querySelector && sourceEl.querySelector('.drag-area')) || sourceEl;
+      const srcRect = sourceEl.getBoundingClientRect ? sourceEl.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+      const tgtRect = targetEl.getBoundingClientRect ? targetEl.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+      const handleRect = handle.getBoundingClientRect ? handle.getBoundingClientRect() : srcRect;
+      const hx = handleRect.width ? handleRect.left + handleRect.width / 2 : srcRect.left + srcRect.width / 2;
+      const hy = handleRect.height ? handleRect.top + handleRect.height / 2 : srcRect.top + srcRect.height / 2;
+      const sx = srcRect.left + srcRect.width / 2;
+      const sy = srcRect.top + srcRect.height / 2;
+      let tx = tgtRect.left + tgtRect.width / 2;
+      let ty = tgtRect.top + tgtRect.height / 2;
+      // 目标已有旧答案时，真实用户拖到的是覆盖在上面的 .clone-area，事件也要发到它上面，Sortable 才会执行替换
+      let dropEl = targetEl;
+      try {
+        const existing = targetEl.querySelector && targetEl.querySelector('.clone-area');
+        if (existing) {
+          const er = existing.getBoundingClientRect ? existing.getBoundingClientRect() : tgtRect;
+          if (er.width || er.height) {
+            dropEl = existing;
+            // 避开正中心：Sortable 的交换判定在精确中心点会返回 0，偏一点才会触发替换
+            tx = er.left + er.width * 0.3;
+            ty = er.top + er.height * 0.3;
+          }
+        }
+      } catch {}
+
+      const PointerEv = view.PointerEvent || (typeof PointerEvent !== 'undefined' ? PointerEvent : null);
+      const MouseEv = view.MouseEvent || (typeof MouseEvent !== 'undefined' ? MouseEvent : null);
+      try {
+        const baseOpts = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1, clientX: hx, clientY: hy };
+        let down;
+        if (PointerEv) {
+          down = new PointerEv('pointerdown', { ...baseOpts, pointerId: 1, pointerType: 'mouse', isPrimary: true });
+        } else {
+          down = new MouseEv('mousedown', baseOpts);
+        }
+        handle.dispatchEvent(down);
+      } catch {
+        return false;
+      }
+
+      let dt = null;
+      try {
+        const DTCtor = view.DataTransfer || (typeof DataTransfer !== 'undefined' ? DataTransfer : null);
+        if (DTCtor) dt = new DTCtor();
+      } catch {
+        try {
+          dt = new DataTransfer();
+        } catch {}
+      }
+      const DragEv = view.DragEvent || (typeof DragEvent !== 'undefined' ? DragEvent : null);
+      const fireDrag = (target, type, x, y) => {
+        if (!target) return false;
+        const opts = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y };
+        if (dt) opts.dataTransfer = dt;
+        let ev = null;
+        try {
+          ev = DragEv ? new DragEv(type, opts) : new (view.Event || Event)(type, { bubbles: true, cancelable: true });
+        } catch {
+          try {
+            ev = new (view.Event || Event)(type, { bubbles: true, cancelable: true });
+          } catch {
+            return false;
+          }
+        }
+        if (!DragEv || !(ev instanceof DragEv)) {
+          try {
+            if (dt) ev.dataTransfer = dt;
+            ev.clientX = x;
+            ev.clientY = y;
+          } catch {}
+        }
+        try {
+          return target.dispatchEvent(ev);
+        } catch {
+          return false;
+        }
+      };
+
+      fireDrag(sourceEl, 'dragstart', sx, sy);
+      await sleep(35);
+      fireDrag(dropEl, 'dragenter', tx, ty);
+      fireDrag(dropEl, 'dragover', tx, ty);
+      await sleep(35);
+      fireDrag(dropEl, 'dragover', tx, ty);
+      await sleep(25);
+      fireDrag(dropEl, 'drop', tx, ty);
+      await sleep(90);
+      return Boolean(this.matchingRowSelection(targetEl));
+    }
+
+    async applyMatchingAnswer(q, canonical) {
+      const m = q && q.matching;
+      if (!m || !Array.isArray(m.rows) || !m.rows.length) return { applied: false, reason: '未找到匹配题结构' };
+      if (!Array.isArray(canonical) || !canonical.length) return { applied: false, reason: '答案为空' };
+      const desired = [];
+      for (let i = 0; i < m.rows.length; i++) {
+        const item = canonical[i];
+        desired.push(item != null && String(item).trim() ? answer.resolveMatchingOption(q, item) : null);
+      }
+      let placed = 0;
+      for (let i = 0; i < m.rows.length; i++) {
+        const opt = desired[i];
+        if (!opt) continue;
+        const row = m.rows[i];
+        const target = this.matchingRowTarget(q, row);
+        if (!target) continue;
+        const optId = String(opt.id != null ? opt.id : '').trim();
+        const optText = utils.normalizeKeyText(opt.text || '');
+        const current = this.matchingRowSelection(target);
+        if (current && ((optId && current.id && current.id === optId) || (optText && utils.normalizeKeyText(current.text || '') === optText))) {
+          placed++;
+          continue;
+        }
+        const source = this.matchingPoolOptionEl(m, opt, q);
+        if (!source) continue;
+        await this.dragMatchingOption(source, target);
+        const now = this.matchingRowSelection(target);
+        if (now) {
+          const nowText = utils.normalizeKeyText(now.text || '');
+          if ((optId && now.id && now.id === optId) || (optText && (nowText === optText || (nowText.includes(optText) && optText.length >= 2)))) {
+            placed++;
+          }
+        }
+      }
+      const total = m.rows.length;
+      const desiredCount = desired.filter(Boolean).length;
+      const answered = m.rows.filter((row) => this.matchingRowAnswered(row, q)).length;
+      if (desiredCount >= total && placed >= total && answered >= total) return { applied: true, mode: 'match', count: answered };
+      if (placed > 0 || answered > 0) return { applied: false, reason: `匹配题仅完成 ${Math.max(placed, answered)}/${total} 项，请手动检查` };
+      return { applied: false, reason: '匹配题拖拽失败，请手动匹配' };
+    }
+
     applyAnswer(q, rawAnswer) {
       const canonical = answer.normalizeAnswer(q, rawAnswer);
       if (!canonical.length) return { applied: false, reason: '答案为空' };
+      if (String(q.type || '') === 'matching' || (q.matching && Array.isArray(q.matching.rows))) {
+        return this.applyMatchingAnswer(q, canonical);
+      }
       const type = String(q.type || '0');
       const controls = (q.inputs || []).filter((it) => it && it.el);
       const selectControls = controls.filter((c) => c.kind === 'select');
@@ -2397,6 +2932,11 @@
 
     isAnswered(q) {
       const type = String((q && q.type) || '0');
+      if (type === 'matching' || (q && q.matching && Array.isArray(q.matching.rows))) {
+        const rows = (q && q.matching && q.matching.rows) || [];
+        if (!rows.length) return false;
+        return rows.every((row) => this.matchingRowAnswered(row, q));
+      }
       const selectedRe = /(?:^|[\s_-])(?:checked|selected|active|chosen|is-checked|is-selected)(?:$|[\s_-])/i;
       const controls = (q.inputs || []).filter((it) => it && it.el);
       const selectControls = controls.filter((c) => c.kind === 'select');
@@ -3712,7 +4252,7 @@ button, input, select, textarea { font: inherit; }
       const brand = el('div', 'head-brand');
       brand.appendChild(brandMark());
       brand.appendChild(el('div', 'head-brand-title', '智能答题王'));
-      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.1')));
+      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.2')));
       row.appendChild(brand);
       const accountPill = el('div', 'head-account-pill');
       this.headUserChip = el('button', 'head-user-chip');
@@ -4466,7 +5006,7 @@ button, input, select, textarea { font: inherit; }
       nameRow.appendChild(el('span', 'about-name', meta.name || '智能答题王'));
       nameRow.appendChild(el('span', 'brand-tag', meta.edition || '独立版'));
       info.appendChild(nameRow);
-      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.1'}`));
+      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.2'}`));
       head.appendChild(info);
       infoCard.appendChild(head);
       infoCard.appendChild(el('div', 'about-desc', meta.description || '原创独立实现的智能答题王。'));
