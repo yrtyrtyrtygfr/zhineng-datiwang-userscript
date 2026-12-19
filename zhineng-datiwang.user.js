@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         智能答题王
 // @namespace    https://aitwo.icu/dt/independent
-// @version      2.7.4
+// @version      2.7.5
 // @description  全平台网课答题助手，一键解析当前页面试题并获取答案，支持作业 / 考试 / 章节测验的自动收录与答题。已适配【超星学习通、知到智慧树、中国大学MOOC、职教云·智慧职教、云班课、国家开放大学、广东开放大学、上海开放大学、江苏开放大学、云南开放大学、四川开放大学、云上河开、安徽继续教育、河南继续教育、武汉理工继续教育、东北财经大学成教、芯位教育、青书学堂、优课在线UOOC、西财在线、华医网、麦能网、良师在线、川农在线、成教云、电大中专、京人平台、北京联大学堂、绎通继教云、继教云、继教在线、学起Plus、日照专业技术人员继续教育、亿学宝、文顶在线、柠檬文才、春风雨、出头系统、云幕学苑、21tb、168网校、learnin、广西自考助学、UMU互动平台】等 40+ 平台，更多平台持续适配中... 答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。
 // @author       aitwo.icu
 // @license      MIT
 // @homepageURL  https://aitwo.icu/dt/
 // @supportURL   https://aitwo.icu/dt/feedback.html
-// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.4
+// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.5
 // @antifeature  payment  脚本包含积分充值与付费题库/AI 功能
 // @antifeature  membership  部分云端功能需要登录账号
 // @antifeature  tracking  答题结果会自动上传到 aitwo.icu 题库，可在设置中关闭
@@ -1000,7 +1000,7 @@
     if (nItem.length >= 2) {
       found = options.findIndex((o) => {
         const no = utils.normalizeKeyText(o);
-        return no && (no.includes(nItem) || nItem.includes(no));
+        return no.length >= 2 && (no.includes(nItem) || nItem.includes(no));
       });
       if (found >= 0) return found;
     }
@@ -2111,6 +2111,51 @@
       return { container, poolEl, rows, options };
     }
 
+    parseInlineChoiceOptions(text) {
+      const raw = utils.toHalfWidth(String(text || '')).replace(/\s+/g, ' ');
+      if (!raw) return [];
+      const markers = [];
+      const re = /(?:^|[\s：:；;，,、])([A-H])\s*[:：\.、．)）]\s*/g;
+      let m;
+      while ((m = re.exec(raw))) {
+        const letter = m[1].toUpperCase();
+        const markerStart = m.index + m[0].indexOf(m[1]);
+        const contentStart = m.index + m[0].length;
+        markers.push({ letter, markerStart, contentStart });
+        if (markers.length > 30) break;
+      }
+      const seq = [];
+      for (const mk of markers) {
+        if (mk.letter.charCodeAt(0) - 65 === seq.length) seq.push(mk);
+      }
+      if (seq.length < 2) return [];
+      const out = [];
+      for (let i = 0; i < seq.length; i++) {
+        const end = i + 1 < seq.length ? seq[i + 1].markerStart : raw.length;
+        const text = raw.slice(seq[i].contentStart, end).replace(/[\s，,；;、]+$/g, '').trim();
+        if (!text) continue;
+        out.push({ text, letter: seq[i].letter });
+      }
+      return out;
+    }
+
+    choiceOptionsForMapping(q) {
+      const raw = Array.isArray(q && q.options) ? q.options : [];
+      const valid = raw.filter((o) => {
+        const t = typeof o === 'string' ? o : String((o && (o.text || o.label || o.value)) || '');
+        return Boolean(t.trim()) && t.length <= 500;
+      });
+      const textOfOpt = (o) => (typeof o === 'string' ? o : String((o && (o.text || o.label || o.value)) || '')).trim();
+      const suspicious =
+        valid.length < 2 ||
+        valid.every((o) => /^[A-H]$/i.test(textOfOpt(o))) ||
+        valid.some((o) => this.parseInlineChoiceOptions(textOfOpt(o)).length >= 2);
+      if (!suspicious && valid.length >= 2) return valid;
+      const parsed = this.parseInlineChoiceOptions(q && q.question);
+      if (parsed.length >= 2) return parsed;
+      return valid;
+    }
+
     extractOptions(node) {
       const set = new Set();
       const selectors = [...this.optionSelectors, 'label', 'li'];
@@ -2129,8 +2174,10 @@
         if (el.tagName === 'SELECT' || (el.querySelector && el.querySelector('select'))) return false;
         if (/(?:^|\s)(?:select|dropdown|combobox|el-select|ant-select|ivu-select)(?:\s|$)/i.test(cls)) return false;
         if (/^请选择/.test(t) && t.length <= 12) return false;
+        // 外层容器如果包含整组选项，不能当作单个选项（否则多个空都会被映射成 A）
+        if (this.parseInlineChoiceOptions(t).length >= 2) return false;
         const classLike = /option|choice|answer-item|answeritem/.test(cls);
-        const letterLike = /^[A-HＡ-Ｈ]\s*[\.、．)）]/.test(t);
+        const letterLike = /^[A-HＡ-Ｈ]\s*[\.、．)）:：]/.test(t);
         return hasInput || classLike || letterLike;
       });
 
@@ -2153,8 +2200,9 @@
         let rawText = textOf(el);
         if (!rawText && el.closest) rawText = textOf(el.closest('label'));
         if (!rawText) continue;
+        if (this.parseInlineChoiceOptions(rawText).length >= 2) continue;
         let letter = '';
-        const lm = rawText.match(/^([A-HＡ-Ｈ])\s*[\.、．)）]/);
+        const lm = rawText.match(/^([A-HＡ-Ｈ])\s*[\.、．)）:：]/);
         if (lm) letter = utils.toHalfWidth(lm[1]).toUpperCase();
         const text = cleanOptionText(rawText, letter);
         if (!text) continue;
@@ -2432,6 +2480,65 @@
       return this.isSelectPlaceholderText(val) ? '' : val;
     }
 
+    uiMultiselectInfo(el) {
+      if (!el || String(el.tagName || '').toUpperCase() !== 'SELECT') return null;
+      const doc = el.ownerDocument || global.document;
+      if (!doc) return null;
+      const id = String(el.id || '').trim();
+      let button = null;
+      try {
+        if (id) button = doc.getElementById(`${id}_ms`);
+      } catch {}
+      if (!button) {
+        const next = el.nextElementSibling;
+        if (next && next.classList && next.classList.contains('ui-multiselect')) button = next;
+      }
+      let inputs = [];
+      if (id) {
+        try {
+          inputs = Array.from(doc.getElementsByName(`multiselect_${id}`));
+        } catch {}
+      }
+      if (!button && !inputs.length) return null;
+      return { button, inputs, id };
+    }
+
+    hasUiMultiselect(el) {
+      return Boolean(this.uiMultiselectInfo(el));
+    }
+
+    uiMultiselectVisibleLabel(info) {
+      const button = info && info.button;
+      if (!button) return '';
+      let span = null;
+      try {
+        span = button.querySelector('span:not(.ui-multiselect-open)');
+      } catch {}
+      if (!span) {
+        try {
+          const spans = Array.from(button.querySelectorAll('span'));
+          span = spans.reverse().find((s) => !/ui-multiselect-open/.test(String(s.className || ''))) || null;
+        } catch {}
+      }
+      return textOf(span || button).trim();
+    }
+
+    uiMultiselectUiAnswered(el) {
+      const info = this.uiMultiselectInfo(el);
+      if (!info) return true;
+      if (info.button) {
+        const label = this.uiMultiselectVisibleLabel(info);
+        if (this.isSelectPlaceholderText(label)) return false;
+      }
+      if (info.inputs.length) {
+        const val = String(el.value == null ? '' : el.value);
+        const checked = info.inputs.filter((i) => i.checked);
+        if (!checked.length) return false;
+        if (val && !checked.some((i) => String(i.value) === val)) return false;
+      }
+      return true;
+    }
+
     selectValueIsAnswered(el) {
       if (!el) return false;
       if (this.isCustomSelect(el)) {
@@ -2445,7 +2552,11 @@
       const txt = textOf(opt).trim();
       const val = String(el.value == null ? '' : el.value).trim();
       if (this.isSelectPlaceholderText(txt)) return false;
-      return Boolean(txt || val);
+      if (!txt && !val) return false;
+      // 被 ui-multiselect 插件增强的原生 select 会被隐藏，页面可见的是紧随其后的 button；
+      // 只改了原生 select 但插件按钮/单选没有同步时，不算已作答
+      if (this.hasUiMultiselect(el) && !this.uiMultiselectUiAnswered(el)) return false;
+      return true;
     }
 
     selectRealOptions(el) {
@@ -2482,10 +2593,29 @@
       }
       const idx = Number(el.selectedIndex);
       const curOpt = idx >= 0 && el.options ? el.options[idx] : null;
-      if (opt.el && curOpt === opt.el) return true;
       const curTxt = norm(curOpt ? textOf(curOpt) : '');
       const curVal = norm(el.value);
-      return sameText(curTxt, target) || sameText(curVal, norm(opt.value)) || (curVal && curVal === norm(opt.value));
+      const okNative =
+        Boolean(opt.el && curOpt === opt.el) ||
+        sameText(curTxt, target) ||
+        sameText(curVal, norm(opt.value)) ||
+        Boolean(curVal && curVal === norm(opt.value));
+      if (!okNative) return false;
+      if (!this.hasUiMultiselect(el)) return true;
+      const info = this.uiMultiselectInfo(el);
+      if (info.button) {
+        const label = this.uiMultiselectVisibleLabel(info);
+        if (this.isSelectPlaceholderText(label)) return false;
+        const labelNorm = norm(label);
+        const targetLabel = norm((curOpt && textOf(curOpt)) || textOf(opt) || opt.value || '');
+        if (targetLabel && !sameText(labelNorm, targetLabel)) return false;
+      }
+      if (info.inputs.length) {
+        const checked = info.inputs.filter((i) => i.checked);
+        if (!checked.length) return false;
+        if (!checked.some((i) => String(i.value) === String(opt.value))) return false;
+      }
+      return true;
     }
 
     async clickCustomSelectOption(host, opt) {
@@ -2521,6 +2651,39 @@
       return ok;
     }
 
+    async clickUiMultiselectOption(el, opt) {
+      const info = this.uiMultiselectInfo(el);
+      if (!info || !info.inputs.length) return false;
+      const val = String(opt && opt.value != null ? opt.value : '');
+      const optNorm = utils.normalizeKeyText(textOf(opt) || '').toLowerCase();
+      let cands = info.inputs.filter((i) => i && String(i.value) === val);
+      if (cands.length > 1 && optNorm) {
+        const exact = cands.filter((i) => {
+          const host = (i.closest && i.closest('label')) || i.nextElementSibling || i;
+          return utils.normalizeKeyText(textOf(host) || '').toLowerCase() === optNorm;
+        });
+        if (exact.length) cands = exact;
+      }
+      if (!cands.length && optNorm) {
+        cands = info.inputs.filter((i) => {
+          const host = (i.closest && i.closest('label')) || i.nextElementSibling || i;
+          return utils.normalizeKeyText(textOf(host) || '').toLowerCase() === optNorm;
+        });
+      }
+      const radio = cands[cands.length - 1];
+      if (!radio) return false;
+      const win = el.ownerDocument && el.ownerDocument.defaultView;
+      try {
+        if (typeof radio.click === 'function') radio.click();
+        else {
+          const Ev = (win && win.MouseEvent) || MouseEvent;
+          radio.dispatchEvent(new Ev('click', { bubbles: true, cancelable: true, view: win || window }));
+        }
+      } catch {}
+      await waitMs(90);
+      return this.selectControlMatchesOption(el, opt);
+    }
+
     matchSelectOption(el, raw) {
       const opts = this.selectRealOptions(el);
       if (!opts.length) return null;
@@ -2550,7 +2713,8 @@
       if (itemNorm.length >= 2) {
         found = opts.find((o) => {
           const t = norm(textOf(o));
-          return t && (t.includes(itemNorm) || itemNorm.includes(t));
+          // 单字母选项（A/B/C/D）不能做包含匹配，否则 "完全不存在A" 会误命中 A
+          return t.length >= 2 && (t.includes(itemNorm) || itemNorm.includes(t));
         });
         if (found) return found;
       }
@@ -2581,7 +2745,7 @@
       return list;
     }
 
-    async fillSelectControls(selects, canonical) {
+    async fillSelectControls(selects, canonical, mappingOptions) {
       const items = this.splitBlankSelectItems(canonical, selects);
       let filled = 0;
       for (let i = 0; i < selects.length; i++) {
@@ -2590,13 +2754,15 @@
         const el = ctrl && ctrl.el;
         if (!el) continue;
         let opt = this.matchSelectOption(el, item);
-        if (!opt) {
-          const lm = String(item).trim().match(/^([A-Za-z])(?:$|[\s\.、．)）:：])/);
-          if (lm) {
-            const opts = this.selectRealOptions(el);
-            const idx = lm[1].toUpperCase().charCodeAt(0) - 65;
-            if (idx >= 0 && idx < opts.length) opt = opts[idx];
-          }
+        const lm = String(item).trim().match(/^([A-Za-z])(?:$|[\s\.、．)）:：])/);
+        const letterIdx = lm ? lm[1].toUpperCase().charCodeAt(0) - 65 : -1;
+        if (!opt && letterIdx >= 0 && Array.isArray(mappingOptions) && mappingOptions[letterIdx]) {
+          // 下拉自身只显示字母 A-E，但题干给出了完整选项文本时，用文本匹配
+          opt = this.matchSelectOption(el, mappingOptions[letterIdx].text);
+        }
+        if (!opt && letterIdx >= 0) {
+          const opts = this.selectRealOptions(el);
+          if (letterIdx >= 0 && letterIdx < opts.length) opt = opts[letterIdx];
         }
         if (!opt) continue;
         if (this.selectControlMatchesOption(el, opt)) {
@@ -2605,6 +2771,8 @@
         }
         if (this.isCustomSelect(el)) {
           await this.clickCustomSelectOption(el, opt);
+        } else if (this.hasUiMultiselect(el)) {
+          await this.clickUiMultiselectOption(el, opt);
         } else {
           this.setNativeValue(el, opt.value);
           await waitMs(25);
@@ -2952,16 +3120,18 @@
       const controls = (q.inputs || []).filter((it) => it && it.el);
       const selectControls = controls.filter((c) => c.kind === 'select' || c.kind === 'custom-select');
       if (selectControls.length) {
+        const mappingOptions = this.choiceOptionsForMapping(q);
+        const mappingQ = Object.assign({}, q, { options: mappingOptions });
         const fillCanonical = canonical.map((item) => {
           try {
-            const idx = answer.matchOptionIndexByItem ? answer.matchOptionIndexByItem(q, item) : -1;
-            if (idx >= 0 && q.options && q.options[idx]) {
-              return String(q.options[idx].letter || String.fromCharCode(65 + idx));
+            const idx = answer.matchOptionIndexByItem ? answer.matchOptionIndexByItem(mappingQ, item) : -1;
+            if (idx >= 0 && mappingOptions[idx]) {
+              return String(mappingOptions[idx].letter || String.fromCharCode(65 + idx));
             }
           } catch {}
           return item;
         });
-        const filled = await this.fillSelectControls(selectControls, fillCanonical);
+        const filled = await this.fillSelectControls(selectControls, fillCanonical, mappingOptions);
         if (filled === selectControls.length && selectControls.every((c) => this.selectValueIsAnswered(c.el))) {
           return { applied: true, mode: 'fill', count: filled };
         }
