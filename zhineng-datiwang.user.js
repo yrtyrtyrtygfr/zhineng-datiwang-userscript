@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         智能答题王
 // @namespace    https://aitwo.icu/dt/independent
-// @version      1.0.2
+// @version      1.0.3
 // @description  全平台网课答题助手，一键解析当前页面试题并获取答案，支持作业 / 考试 / 章节测验的自动收录与答题。已适配【超星学习通、知到智慧树、中国大学MOOC、职教云·智慧职教、云班课、国家开放大学、广东开放大学、上海开放大学、江苏开放大学、云南开放大学、四川开放大学、云上河开、安徽继续教育、河南继续教育、武汉理工继续教育、东北财经大学成教、芯位教育、青书学堂、优课在线UOOC、西财在线、华医网、麦能网、良师在线、川农在线、成教云、电大中专、京人平台、北京联大学堂、绎通继教云、继教云、继教在线、学起Plus、日照专业技术人员继续教育、亿学宝、文顶在线、柠檬文才、春风雨、出头系统、云幕学苑、21tb、168网校、learnin、广西自考助学、UMU互动平台】等 40+ 平台，更多平台持续适配中... 答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。
 // @author       aitwo.icu
 // @license      MIT
@@ -300,7 +300,7 @@
   App.meta = {
     name: '智能答题王',
     edition: '独立版',
-    version: '1.0.2',
+    version: '1.0.3',
     author: 'aitwo.icu',
     homepage: 'https://aitwo.icu/dt/',
     updateFile: 'independent.user.js',
@@ -1380,15 +1380,15 @@
     }
 
     async function solveOne(q, run) {
+      const settings = storage.getSettings();
+      if (!settings.apiKey) {
+        return { answer: [], source: '', error: '请先登录账号后再使用题库 / AI 答题', code: 'LOGIN_REQUIRED' };
+      }
+
       const cached = storage.getCached(q);
       if (cached) {
         const ans = answer.normalizeAnswer(q, cached.answer);
         if (ans.length) return { answer: ans, source: '本地缓存', raw: cached.answer };
-      }
-
-      const settings = storage.getSettings();
-      if (!settings.apiKey) {
-        return { answer: [], source: '', error: '请先登录账号后再使用题库 / AI 答题', code: 'LOGIN_REQUIRED' };
       }
 
       try {
@@ -4834,6 +4834,7 @@ button, input, select, textarea { font: inherit; }
     let activeController = null;
     let restartPending = false;
     let lastLoggedPlatformKey = '';
+    let noLoginAutoWarned = false;
 
     const LOG_KEY = 'dt_ind_logs_v1';
     const LOG_LIMIT = 200;
@@ -5325,6 +5326,16 @@ button, input, select, textarea { font: inherit; }
     async function startSolve(options) {
       const opts = options || {};
       if (running) return;
+      if (!store.getSettings().apiKey) {
+        if (opts.manual !== false) {
+          ui.open('account');
+          ui.showToast('请先登录账号后再答题', 'err');
+          ui.setStatus('未登录，无法答题，请先在「账号」页登录', 'err');
+          addLog('warn', '未登录，已阻止答题');
+        }
+        return;
+      }
+      noLoginAutoWarned = false;
       if (paused && !opts.force) {
         if (opts.manual !== false) ui.showToast('答题已暂停，请点击「继续答题」恢复', 'info');
         return;
@@ -5449,6 +5460,16 @@ button, input, select, textarea { font: inherit; }
       }
       if (paused) return;
       if (!s.autoAnswer || running) return;
+      if (!s.apiKey) {
+        if (!noLoginAutoWarned) {
+          noLoginAutoWarned = true;
+          addLog('warn', '未登录，自动答题未启动，请先在「账号」页登录');
+          ui.setStatus('未登录，登录后才能答题', 'warn');
+        }
+        domDirty = false;
+        return;
+      }
+      noLoginAutoWarned = false;
       if (!force && !domDirty) return;
       domDirty = false;
       const list = inspectPage();
