@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         智能答题王
 // @namespace    https://aitwo.icu/dt/independent
-// @version      2.7.0
+// @version      2.7.1
 // @description  全平台网课答题助手，一键解析当前页面试题并获取答案，支持作业 / 考试 / 章节测验的自动收录与答题。已适配【超星学习通、知到智慧树、中国大学MOOC、职教云·智慧职教、云班课、国家开放大学、广东开放大学、上海开放大学、江苏开放大学、云南开放大学、四川开放大学、云上河开、安徽继续教育、河南继续教育、武汉理工继续教育、东北财经大学成教、芯位教育、青书学堂、优课在线UOOC、西财在线、华医网、麦能网、良师在线、川农在线、成教云、电大中专、京人平台、北京联大学堂、绎通继教云、继教云、继教在线、学起Plus、日照专业技术人员继续教育、亿学宝、文顶在线、柠檬文才、春风雨、出头系统、云幕学苑、21tb、168网校、learnin、广西自考助学、UMU互动平台】等 40+ 平台，更多平台持续适配中... 答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。
 // @author       aitwo.icu
 // @license      MIT
 // @homepageURL  https://aitwo.icu/dt/
 // @supportURL   https://aitwo.icu/dt/feedback.html
-// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.0
+// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.1
 // @antifeature  payment  脚本包含积分充值与付费题库/AI 功能
 // @antifeature  membership  部分云端功能需要登录账号
 // @antifeature  tracking  答题结果会自动上传到 aitwo.icu 题库，可在设置中关闭
@@ -300,7 +300,7 @@
   App.meta = {
     name: '智能答题王',
     edition: '独立版',
-    version: '2.7.0',
+    version: '2.7.1',
     author: 'aitwo.icu',
     homepage: 'https://aitwo.icu/dt/',
     updateFile: 'independent.user.js',
@@ -1811,6 +1811,9 @@
         if (/button|submit|next|prev|上一题|下一题|提交|保存/.test(t)) return false;
         const hasInput = Boolean(el.querySelector('input[type="radio"], input[type="checkbox"]'));
         const cls = String(el.className || '').toLowerCase();
+        if (el.tagName === 'SELECT' || (el.querySelector && el.querySelector('select'))) return false;
+        if (/(?:^|\s)(?:select|dropdown|combobox|el-select|ant-select|ivu-select)(?:\s|$)/i.test(cls)) return false;
+        if (/^请选择/.test(t) && t.length <= 12) return false;
         const classLike = /option|choice|answer-item|answeritem/.test(cls);
         const letterLike = /^[A-HＡ-Ｈ]\s*[\.、．)）]/.test(t);
         return hasInput || classLike || letterLike;
@@ -1940,6 +1943,7 @@
         result.push(frame ? { el, kind, frame } : { el, kind });
       };
       node.querySelectorAll('textarea').forEach((el) => push(el, 'textarea'));
+      node.querySelectorAll('select').forEach((el) => push(el, 'select'));
       node.querySelectorAll('input').forEach((el) => {
         const type = String(el.getAttribute('type') || 'text').toLowerCase();
         if (type === 'text' || type === 'number' || !el.getAttribute('type')) push(el, 'text');
@@ -1968,12 +1972,17 @@
       node.querySelectorAll('input[type="checkbox"]').forEach(() => inputKinds.push('checkbox'));
       for (const it of inputs) {
         if (it.kind === 'textarea') inputKinds.push('textarea');
+        else if (it.kind === 'select') inputKinds.push('select');
         else if (it.kind === 'editable' || it.kind === 'text') inputKinds.push('text');
       }
       const stem = this.extractStem(node, options);
       const classHint = `${node.className || ''} ${node.getAttribute ? node.getAttribute('data-type') || '' : ''}`;
       const hintText = `${classHint} ${stem.slice(0, 120)}`;
-      const type = answer.inferType({ hint: hintText, inputKinds, options });
+      let type = answer.inferType({ hint: hintText, inputKinds, options });
+      // 下拉选择式完形填空 / 完成句子：虽然题干可能给出 A-E 选项，但作答控件是多个 select
+      const selectCount = inputs.filter((it) => it.kind === 'select').length;
+      const hasChoiceInput = inputKinds.some((k) => k === 'radio' || k === 'checkbox');
+      if (selectCount > 1 || (selectCount === 1 && !hasChoiceInput)) type = '2';
       const pageType = this.detectPageType();
       return {
         id: `dtq-${index + 1}`,
@@ -2015,7 +2024,9 @@
         const proto =
           el.tagName === 'TEXTAREA'
             ? view && view.HTMLTextAreaElement && view.HTMLTextAreaElement.prototype
-            : view && view.HTMLInputElement && view.HTMLInputElement.prototype;
+            : el.tagName === 'SELECT'
+              ? view && view.HTMLSelectElement && view.HTMLSelectElement.prototype
+              : view && view.HTMLInputElement && view.HTMLInputElement.prototype;
         const desc = proto && Object.getOwnPropertyDescriptor(proto, 'value');
         if (desc && desc.set) desc.set.call(el, value);
         else el.value = value;
@@ -2029,6 +2040,108 @@
         el.focus && el.focus();
         el.blur && el.blur();
       } catch {}
+    }
+
+    isSelectPlaceholderText(t) {
+      const text = String(t || '').trim();
+      return !text || /^(请选择|请选择答案|请选择选项|选择|请选|--+|—+|-+|please\s*select|select)$/i.test(text);
+    }
+
+    selectValueIsAnswered(el) {
+      if (!el || String(el.tagName || '').toUpperCase() !== 'SELECT') return false;
+      const opts = Array.from(el.options || []);
+      const idx = Number(el.selectedIndex);
+      if (!(idx >= 0 && idx < opts.length)) return false;
+      const opt = opts[idx];
+      const txt = textOf(opt).trim();
+      const val = String(el.value == null ? '' : el.value).trim();
+      if (this.isSelectPlaceholderText(txt)) return false;
+      return Boolean(txt || val);
+    }
+
+    selectRealOptions(el) {
+      return Array.from((el && el.options) || []).filter((o) => !this.isSelectPlaceholderText(textOf(o).trim()));
+    }
+
+    matchSelectOption(el, raw) {
+      const opts = this.selectRealOptions(el);
+      if (!opts.length) return null;
+      let item = String(raw == null ? '' : raw).trim();
+      if (!item) return null;
+      item = item.replace(/^[\(（\[]?\d{1,2}[\)）\]]?\s*[\.、．:：)）]\s*/, '').trim() || item;
+      const norm = (s) => utils.normalizeKeyText(String(s || '')).toLowerCase();
+      const itemNorm = norm(item);
+      if (!itemNorm) return null;
+      let found = opts.find((o) => String(o.value || '').trim().toLowerCase() === item.toLowerCase());
+      if (found) return found;
+      found = opts.find((o) => norm(textOf(o)) === itemNorm);
+      if (found) return found;
+      const lm = item.match(/^([A-Za-z])(?:\s*[\.、．)）:：]\s*|\s+|$)/);
+      if (lm) {
+        const L = lm[1].toUpperCase();
+        found = opts.find((o) => {
+          const t = textOf(o).trim();
+          return new RegExp(`^${L}(?:\\s*[\\.、．)）:：]|\\s|$)`, 'i').test(t) || t.toUpperCase() === L;
+        });
+        if (found) return found;
+        if (opts.every((o) => /^[A-Za-z]$/.test(textOf(o).trim()))) {
+          const idx = L.charCodeAt(0) - 65;
+          if (idx >= 0 && idx < opts.length) return opts[idx];
+        }
+      }
+      if (itemNorm.length >= 2) {
+        found = opts.find((o) => {
+          const t = norm(textOf(o));
+          return t && (t.includes(itemNorm) || itemNorm.includes(t));
+        });
+        if (found) return found;
+      }
+      return null;
+    }
+
+    splitBlankSelectItems(canonical, selects) {
+      const total = selects.length;
+      const list = (canonical || []).map((x) => String(x == null ? '' : x).trim()).filter(Boolean);
+      if (list.length >= total) return list;
+      const combined = list.join('\n');
+      if (!combined.trim()) return list;
+      const numbered = [];
+      const chunks = combined.split(/(?=\d{1,2}\s*[\.、．:：)）])/);
+      for (const chunk of chunks) {
+        const mm = chunk.trim().match(/^(\d{1,2})\s*[\.、．:：)）]\s*([\s\S]+)$/);
+        if (!mm) continue;
+        const idx = parseInt(mm[1], 10) - 1;
+        const val = mm[2].trim().replace(/^[\s,，;；|]+|[\s,，;；|]+$/g, '');
+        if (idx >= 0 && idx < total && val && numbered[idx] == null) numbered[idx] = val;
+      }
+      if (numbered.filter(Boolean).length >= total) return numbered;
+      const tokens = combined.split(/[\s,，;；、|/]+/).map((s) => s.trim()).filter(Boolean);
+      if (tokens.length >= total) {
+        const likely = tokens.filter((t) => selects.some((s) => this.matchSelectOption(s.el, t))).length;
+        if (likely >= total) return tokens;
+      }
+      return list;
+    }
+
+    fillSelectControls(selects, canonical) {
+      const items = this.splitBlankSelectItems(canonical, selects);
+      let filled = 0;
+      for (let i = 0; i < selects.length; i++) {
+        const item = items[i] != null ? items[i] : '';
+        let opt = this.matchSelectOption(selects[i].el, item);
+        if (!opt) {
+          const lm = String(item).trim().match(/^([A-Za-z])(?:$|[\s\.、．)）:：])/);
+          if (lm) {
+            const opts = this.selectRealOptions(selects[i].el);
+            const idx = lm[1].toUpperCase().charCodeAt(0) - 65;
+            if (idx >= 0 && idx < opts.length) opt = opts[idx];
+          }
+        }
+        if (!opt) continue;
+        this.setNativeValue(selects[i].el, opt.value);
+        if (this.selectValueIsAnswered(selects[i].el)) filled++;
+      }
+      return filled;
     }
 
     toEditorHtml(text) {
@@ -2142,6 +2255,24 @@
       const canonical = answer.normalizeAnswer(q, rawAnswer);
       if (!canonical.length) return { applied: false, reason: '答案为空' };
       const type = String(q.type || '0');
+      const controls = (q.inputs || []).filter((it) => it && it.el);
+      const selectControls = controls.filter((c) => c.kind === 'select');
+      if (selectControls.length) {
+        const fillCanonical = canonical.map((item) => {
+          try {
+            const idx = answer.matchOptionIndexByItem ? answer.matchOptionIndexByItem(q, item) : -1;
+            if (idx >= 0 && q.options && q.options[idx]) {
+              return String(q.options[idx].letter || String.fromCharCode(65 + idx));
+            }
+          } catch {}
+          return item;
+        });
+        const filled = this.fillSelectControls(selectControls, fillCanonical);
+        if (selectControls.every((c) => this.selectValueIsAnswered(c.el))) {
+          return { applied: true, mode: 'fill', count: filled };
+        }
+        return { applied: false, reason: '下拉选项未能匹配答案，请手动选择' };
+      }
 
       if (type === '0' || type === '1' || type === '3') {
         if (!q.options || !q.options.length) {
@@ -2206,7 +2337,6 @@
       }
 
       if (type === '2' || type === '4') {
-        const controls = (q.inputs || []).filter((it) => it && it.el);
         if (!controls.length) {
           const syncedOnly = this.syncRichEditors(q.element, canonical.join('\n'));
           if (syncedOnly) return { applied: true, mode: type === '2' ? 'fill' : 'short', count: 1 };
@@ -2268,6 +2398,9 @@
     isAnswered(q) {
       const type = String((q && q.type) || '0');
       const selectedRe = /(?:^|[\s_-])(?:checked|selected|active|chosen|is-checked|is-selected)(?:$|[\s_-])/i;
+      const controls = (q.inputs || []).filter((it) => it && it.el);
+      const selectControls = controls.filter((c) => c.kind === 'select');
+      if (selectControls.length) return selectControls.every((c) => this.selectValueIsAnswered(c.el));
       if (type === '0' || type === '1' || type === '3') {
         const options = Array.isArray(q && q.options) ? q.options : [];
         return options.some((opt) => {
@@ -2277,6 +2410,7 @@
             (opt.el && opt.el.querySelector && opt.el.querySelector('input[type="radio"], input[type="checkbox"]'));
           if (input && input.checked) return true;
           if (opt.el) {
+            if (!isVisible(opt.el)) return false;
             if (opt.el.getAttribute && opt.el.getAttribute('aria-checked') === 'true') return true;
             if (selectedRe.test(String(opt.el.className || ''))) return true;
             const parent =
@@ -2287,9 +2421,10 @@
         });
       }
       if (type === '2' || type === '4') {
-        const controls = (q.inputs || []).filter((it) => it && it.el);
-        return controls.some((c) => {
+        if (!controls.length) return false;
+        return controls.every((c) => {
           if (c.kind === 'editable') return String(c.el.textContent || '').trim().length > 0;
+          if (c.kind === 'select') return this.selectValueIsAnswered(c.el);
           return String(c.el.value || '').trim().length > 0;
         });
       }
@@ -3577,7 +3712,7 @@ button, input, select, textarea { font: inherit; }
       const brand = el('div', 'head-brand');
       brand.appendChild(brandMark());
       brand.appendChild(el('div', 'head-brand-title', '智能答题王'));
-      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.0')));
+      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.1')));
       row.appendChild(brand);
       const accountPill = el('div', 'head-account-pill');
       this.headUserChip = el('button', 'head-user-chip');
@@ -4331,7 +4466,7 @@ button, input, select, textarea { font: inherit; }
       nameRow.appendChild(el('span', 'about-name', meta.name || '智能答题王'));
       nameRow.appendChild(el('span', 'brand-tag', meta.edition || '独立版'));
       info.appendChild(nameRow);
-      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.0'}`));
+      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.1'}`));
       head.appendChild(info);
       infoCard.appendChild(head);
       infoCard.appendChild(el('div', 'about-desc', meta.description || '原创独立实现的智能答题王。'));
