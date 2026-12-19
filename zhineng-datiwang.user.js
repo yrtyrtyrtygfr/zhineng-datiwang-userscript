@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         智能答题王
 // @namespace    https://aitwo.icu/dt/independent
-// @version      2.7.10
+// @version      2.7.11
 // @description  全平台网课答题助手，一键解析当前页面试题并获取答案，支持作业 / 考试 / 章节测验的自动收录与答题。已适配【超星学习通、知到智慧树、中国大学MOOC、职教云·智慧职教、云班课、国家开放大学、广东开放大学、上海开放大学、江苏开放大学、云南开放大学、四川开放大学、云上河开、安徽继续教育、河南继续教育、武汉理工继续教育、东北财经大学成教、芯位教育、青书学堂、优课在线UOOC、西财在线、华医网、麦能网、良师在线、川农在线、成教云、电大中专、京人平台、北京联大学堂、绎通继教云、继教云、继教在线、学起Plus、日照专业技术人员继续教育、亿学宝、文顶在线、柠檬文才、春风雨、出头系统、云幕学苑、21tb、168网校、learnin、广西自考助学、UMU互动平台】等 40+ 平台，更多平台持续适配中... 答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。
 // @author       aitwo.icu
 // @license      MIT
 // @homepageURL  https://aitwo.icu/dt/
 // @supportURL   https://aitwo.icu/dt/feedback.html
-// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.10
+// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.11
 // @antifeature  payment  脚本包含积分充值与付费题库/AI 功能
 // @antifeature  membership  部分云端功能需要登录账号
 // @antifeature  tracking  答题结果会自动上传到 aitwo.icu 题库，可在设置中关闭
@@ -300,12 +300,12 @@
   App.meta = {
     name: '智能答题王',
     edition: '独立版',
-    version: '2.7.10',
+    version: '2.7.11',
     author: 'aitwo.icu',
     homepage: 'https://aitwo.icu/dt/',
     updateFile: 'independent.user.js',
     description:
-      '智能答题王：自动识别当前页面试题并填写，支持自动答题、自动跳转、跳过已作答与无答案随机作答；悬浮球与面板可自由拖动，支持浅色/深色主题，头部实时显示账号与积分；支持填写自己的三方 OpenAI 兼容 API，未配置时由系统云端 AI 兜底；本地缓存、云端题库与一之题库代理，覆盖 40+ 网课与继续教育平台。只填写答案，不自动交卷。答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。',
+      '智能答题王：自动识别当前页面试题并填写，支持自动答题、自动跳转、跳过已作答与无答案随机作答；悬浮球与面板可自由拖动，支持浅色/深色主题，头部实时显示账号与积分；支持填写自己的三方 OpenAI 兼容 API，未配置时由系统云端 AI 兜底；本地缓存与云端题库，覆盖 40+ 网课与继续教育平台。只填写答案，不自动交卷。答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。',
     disclaimer: '本脚本仅供学习研究，请勿用于非法用途；提交前请自行核对答案。',
   };
   App.utils = {
@@ -554,7 +554,6 @@
     score: 0,
     autoApply: true,
     autoCollect: true,
-    useYizhi: true,
     useAI: true,
     aiMode: 'auto',
     customApiBase: '',
@@ -1396,17 +1395,6 @@
         return data.answer == null ? '' : data.answer;
       },
 
-      async searchYizhi(q) {
-        const params = {
-          type: String(q.type || '0'),
-          question: String(q.question || q.stem || ''),
-          options: answer.optionTextsOf(q),
-        };
-        const json = await signedPost('/v1/question/yizhi', params, { timeout: 12000 });
-        const data = json.data || {};
-        return data.answer == null ? '' : data.answer;
-      },
-
       async syncQuestions(list, pageType) {
         if (!Array.isArray(list) || !list.length) return { added: 0 };
         const json = await signedPost('/v1/question/sync', {
@@ -1661,23 +1649,7 @@
         if (isInsufficientPoints(e)) {
           return { answer: [], source: '', error: e.message || '积分不足', code: 402 };
         }
-        // 题库查询失败不阻塞一之题库与 AI 兜底
-      }
-
-      if (String(q.type || '') !== 'matching' && settings.useYizhi !== false && typeof api.searchYizhi === 'function') {
-        try {
-          const yizhiRaw = await api.searchYizhi(q);
-          const yizhiAns = answer.normalizeAnswer(q, yizhiRaw);
-          if (yizhiAns.length && answer.fillAnswerComplete(q, yizhiAns)) {
-            storage.putCached(q, yizhiAns, '一之题库');
-            return { answer: yizhiAns, source: '一之题库', raw: yizhiRaw };
-          }
-        } catch (e) {
-          if (isLoginError(e)) {
-            return { answer: [], source: '', error: e.message || '登录已失效，请重新登录', code: e.code || 401 };
-          }
-          // 一之题库不可用时不阻塞 AI 兜底
-        }
+        // 题库查询失败不阻塞 AI 兜底
       }
 
       if (run.aiDisabled) {
@@ -1690,8 +1662,8 @@
       if (!allowAi) {
         const msg =
           aiMode === 'manual'
-            ? '题库与一之题库未命中，当前为仅手动模式（点击「一键答题」可手动 AI 补答）'
-            : '题库与一之题库未命中，且已关闭 AI 答题';
+            ? '题库未命中，当前为仅手动模式（点击「一键答题」可手动 AI 补答）'
+            : '题库未命中，且已关闭 AI 答题';
         return withRandomFallback(q, msg, 'NO_ANSWER');
       }
 
@@ -4435,7 +4407,6 @@ button, input, select, textarea { font: inherit; }
 .chip.pending { background: var(--dt-surface-3); color: var(--dt-muted); }
 .chip.solving { background: var(--dt-note-bg); color: var(--dt-note-text); }
 .chip.cache, .chip.bank { background: var(--dt-ok-bg); color: var(--dt-green); }
-.chip.yizhi { background: var(--dt-ok-bg); color: var(--dt-green); }
 .chip.ai { background: #f1ebff; color: var(--dt-purple); }
 .chip.random { background: #eef2ff; color: #4f46e5; }
 .chip.skipped { background: var(--dt-surface-3); color: var(--dt-muted); }
@@ -4651,7 +4622,6 @@ button, input, select, textarea { font: inherit; }
     solving: '解析中',
     cache: '本地缓存',
     bank: '题库',
-    yizhi: '一之题库',
     ai: 'AI',
     random: '随机作答',
     skipped: '已跳过',
@@ -4663,7 +4633,6 @@ button, input, select, textarea { font: inherit; }
     solving: 'solving',
     cache: 'cache',
     bank: 'bank',
-    yizhi: 'yizhi',
     ai: 'ai',
     random: 'random',
     skipped: 'skipped',
@@ -4759,7 +4728,6 @@ button, input, select, textarea { font: inherit; }
           score: 0,
           autoApply: true,
           autoCollect: true,
-          useYizhi: true,
           useAI: true,
           aiMode: 'auto',
           customApiBase: '',
@@ -4838,7 +4806,7 @@ button, input, select, textarea { font: inherit; }
       const brand = el('div', 'head-brand');
       brand.appendChild(brandMark());
       brand.appendChild(el('div', 'head-brand-title', '智能答题王'));
-      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.10')));
+      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.11')));
       row.appendChild(brand);
       const accountPill = el('div', 'head-account-pill');
       this.headUserChip = el('button', 'head-user-chip');
@@ -5505,10 +5473,6 @@ button, input, select, textarea { font: inherit; }
       this.settingAutoCollect = c2.input;
       answerCard.appendChild(c2.label);
 
-      const cY = mkCheck('useYizhi', '题库未命中时使用一之题库', '通过自建后端代理查询，不额外扣除积分', true);
-      this.settingUseYizhi = cY.input;
-      answerCard.appendChild(cY.label);
-
       const aiField = el('div', 'field select-field');
       aiField.appendChild(el('label', null, '答题 AI 使用方式'));
       aiField.appendChild(
@@ -5592,7 +5556,7 @@ button, input, select, textarea { font: inherit; }
       nameRow.appendChild(el('span', 'about-name', meta.name || '智能答题王'));
       nameRow.appendChild(el('span', 'brand-tag', meta.edition || '独立版'));
       info.appendChild(nameRow);
-      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.10'}`));
+      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.11'}`));
       head.appendChild(info);
       infoCard.appendChild(head);
       infoCard.appendChild(el('div', 'about-desc', meta.description || '原创独立实现的智能答题王。'));
@@ -5739,7 +5703,7 @@ button, input, select, textarea { font: inherit; }
         this.paneAccount.appendChild(card);
 
         const tip = el('div', 'card');
-        tip.appendChild(el('div', 'mini-note', '积分由自建后端统一扣除：题库命中按次扣除，一之题库不扣积分，AI 答题按后台配置扣除；请求失败会自动退回。'));
+        tip.appendChild(el('div', 'mini-note', '积分由自建后端统一扣除：题库命中按次扣除，AI 答题按后台配置扣除；请求失败会自动退回。'));
         this.paneAccount.appendChild(tip);
         this.paneAccount.appendChild(this.buildLogsCard());
         return;
@@ -6087,7 +6051,6 @@ button, input, select, textarea { font: inherit; }
       if (typeof this.updateCustomStatus === 'function') this.updateCustomStatus();
       if (this.settingAutoApply) this.settingAutoApply.checked = Boolean(this.state.settings.autoApply);
       if (this.settingAutoCollect) this.settingAutoCollect.checked = Boolean(this.state.settings.autoCollect !== false);
-      if (this.settingUseYizhi) this.settingUseYizhi.checked = Boolean(this.state.settings.useYizhi !== false);
       if (this.settingAutoAnswer) this.settingAutoAnswer.checked = Boolean(this.state.settings.autoAnswer !== false);
       if (this.settingAutoNext) this.settingAutoNext.checked = Boolean(this.state.settings.autoNext);
       if (this.settingSkipAnswered) this.settingSkipAnswered.checked = Boolean(this.state.settings.skipAnswered);
@@ -6191,7 +6154,6 @@ button, input, select, textarea { font: inherit; }
     if (result && Array.isArray(result.answer) && result.answer.length) {
       if (result.source === '本地缓存') return { status: 'cache', statusLabel: '本地缓存' };
       if (result.source === '题库') return { status: 'bank', statusLabel: '题库' };
-      if (result.source === '一之题库') return { status: 'yizhi', statusLabel: '一之题库' };
       if (result.source === 'AI') return { status: 'ai', statusLabel: 'AI' };
       if (result.source === '随机') return { status: 'random', statusLabel: '随机作答' };
       return { status: 'bank', statusLabel: result.source || '已找到' };
