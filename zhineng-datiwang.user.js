@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         智能答题王
 // @namespace    https://aitwo.icu/dt/independent
-// @version      2.7.2
+// @version      2.7.3
 // @description  全平台网课答题助手，一键解析当前页面试题并获取答案，支持作业 / 考试 / 章节测验的自动收录与答题。已适配【超星学习通、知到智慧树、中国大学MOOC、职教云·智慧职教、云班课、国家开放大学、广东开放大学、上海开放大学、江苏开放大学、云南开放大学、四川开放大学、云上河开、安徽继续教育、河南继续教育、武汉理工继续教育、东北财经大学成教、芯位教育、青书学堂、优课在线UOOC、西财在线、华医网、麦能网、良师在线、川农在线、成教云、电大中专、京人平台、北京联大学堂、绎通继教云、继教云、继教在线、学起Plus、日照专业技术人员继续教育、亿学宝、文顶在线、柠檬文才、春风雨、出头系统、云幕学苑、21tb、168网校、learnin、广西自考助学、UMU互动平台】等 40+ 平台，更多平台持续适配中... 答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。
 // @author       aitwo.icu
 // @license      MIT
 // @homepageURL  https://aitwo.icu/dt/
 // @supportURL   https://aitwo.icu/dt/feedback.html
-// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.2
+// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.3
 // @antifeature  payment  脚本包含积分充值与付费题库/AI 功能
 // @antifeature  membership  部分云端功能需要登录账号
 // @antifeature  tracking  答题结果会自动上传到 aitwo.icu 题库，可在设置中关闭
@@ -300,7 +300,7 @@
   App.meta = {
     name: '智能答题王',
     edition: '独立版',
-    version: '2.7.2',
+    version: '2.7.3',
     author: 'aitwo.icu',
     homepage: 'https://aitwo.icu/dt/',
     updateFile: 'independent.user.js',
@@ -952,6 +952,17 @@
     return [];
   }
 
+  function matchingAnswerComplete(q, ans) {
+    if (String(q && q.type) !== 'matching') return true;
+    const rows = matchingRowsOf(q);
+    if (!rows.length) return Array.isArray(ans) && ans.length > 0;
+    if (!Array.isArray(ans) || ans.length < rows.length) return false;
+    for (let i = 0; i < rows.length; i++) {
+      if (!resolveMatchingOption(q, ans[i])) return false;
+    }
+    return true;
+  }
+
   function splitChoiceLetters(raw) {
     if (Array.isArray(raw)) {
       const out = [];
@@ -1135,6 +1146,7 @@
     matchingOptionsOf,
     resolveMatchingOption,
     normalizeMatchingInput,
+    matchingAnswerComplete,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);
 
@@ -1409,6 +1421,9 @@
         if (!canonical.length) {
           throw makeError('AI 未返回可用答案', 'AI_EMPTY_ANSWER', { raw: content });
         }
+        if (!answer.matchingAnswerComplete(q, canonical)) {
+          throw makeError('AI 返回的匹配题答案不完整，请重试', 'AI_EMPTY_ANSWER', { raw: content });
+        }
         return { answer: canonical, raw, content };
       },
 
@@ -1584,13 +1599,13 @@
       const cached = storage.getCached(q);
       if (cached) {
         const ans = answer.normalizeAnswer(q, cached.answer);
-        if (ans.length) return { answer: ans, source: '本地缓存', raw: cached.answer };
+        if (ans.length && answer.matchingAnswerComplete(q, ans)) return { answer: ans, source: '本地缓存', raw: cached.answer };
       }
 
       try {
         const raw = await api.searchQuestion(q);
         const ans = answer.normalizeAnswer(q, raw);
-        if (ans.length) {
+        if (ans.length && answer.matchingAnswerComplete(q, ans)) {
           storage.putCached(q, ans, '题库');
           return { answer: ans, source: '题库', raw };
         }
@@ -4252,7 +4267,7 @@ button, input, select, textarea { font: inherit; }
       const brand = el('div', 'head-brand');
       brand.appendChild(brandMark());
       brand.appendChild(el('div', 'head-brand-title', '智能答题王'));
-      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.2')));
+      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.3')));
       row.appendChild(brand);
       const accountPill = el('div', 'head-account-pill');
       this.headUserChip = el('button', 'head-user-chip');
@@ -5006,7 +5021,7 @@ button, input, select, textarea { font: inherit; }
       nameRow.appendChild(el('span', 'about-name', meta.name || '智能答题王'));
       nameRow.appendChild(el('span', 'brand-tag', meta.edition || '独立版'));
       info.appendChild(nameRow);
-      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.2'}`));
+      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.3'}`));
       head.appendChild(info);
       infoCard.appendChild(head);
       infoCard.appendChild(el('div', 'about-desc', meta.description || '原创独立实现的智能答题王。'));
