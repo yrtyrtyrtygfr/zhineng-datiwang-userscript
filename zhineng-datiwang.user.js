@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         智能答题王
 // @namespace    https://aitwo.icu/dt/independent
-// @version      2.7.9
+// @version      2.7.10
 // @description  全平台网课答题助手，一键解析当前页面试题并获取答案，支持作业 / 考试 / 章节测验的自动收录与答题。已适配【超星学习通、知到智慧树、中国大学MOOC、职教云·智慧职教、云班课、国家开放大学、广东开放大学、上海开放大学、江苏开放大学、云南开放大学、四川开放大学、云上河开、安徽继续教育、河南继续教育、武汉理工继续教育、东北财经大学成教、芯位教育、青书学堂、优课在线UOOC、西财在线、华医网、麦能网、良师在线、川农在线、成教云、电大中专、京人平台、北京联大学堂、绎通继教云、继教云、继教在线、学起Plus、日照专业技术人员继续教育、亿学宝、文顶在线、柠檬文才、春风雨、出头系统、云幕学苑、21tb、168网校、learnin、广西自考助学、UMU互动平台】等 40+ 平台，更多平台持续适配中... 答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。
 // @author       aitwo.icu
 // @license      MIT
 // @homepageURL  https://aitwo.icu/dt/
 // @supportURL   https://aitwo.icu/dt/feedback.html
-// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.9
+// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.10
 // @antifeature  payment  脚本包含积分充值与付费题库/AI 功能
 // @antifeature  membership  部分云端功能需要登录账号
 // @antifeature  tracking  答题结果会自动上传到 aitwo.icu 题库，可在设置中关闭
@@ -300,7 +300,7 @@
   App.meta = {
     name: '智能答题王',
     edition: '独立版',
-    version: '2.7.9',
+    version: '2.7.10',
     author: 'aitwo.icu',
     homepage: 'https://aitwo.icu/dt/',
     updateFile: 'independent.user.js',
@@ -967,11 +967,12 @@
     if (String(q && q.type) !== '2') return 0;
     const inputs = Array.isArray(q && q.inputs) ? q.inputs : [];
     if (!inputs.length) return 0;
-    if (inputs.some((it) => it && (it.kind === 'select' || it.kind === 'custom-select'))) return 0;
     let count = 0;
     for (const it of inputs) {
       if (!it) continue;
-      if (it.kind === 'text') {
+      if (it.kind === 'select' || it.kind === 'custom-select') {
+        count++;
+      } else if (it.kind === 'text') {
         count++;
       } else if (it.kind === 'textarea') {
         const el = it.el;
@@ -3351,6 +3352,12 @@
       const controls = (q.inputs || []).filter((it) => it && it.el);
       const selectControls = controls.filter((c) => c.kind === 'select' || c.kind === 'custom-select');
       if (selectControls.length) {
+        if (selectControls.length > 1 && canonical.length < selectControls.length) {
+          return {
+            applied: false,
+            reason: `下拉填空答案不完整：共 ${selectControls.length} 空，只有 ${canonical.length} 项，请重试`,
+          };
+        }
         const mappingOptions = this.choiceOptionsForMapping(q);
         const mappingQ = Object.assign({}, q, { options: mappingOptions });
         const fillCanonical = canonical.map((item) => {
@@ -4831,7 +4838,7 @@ button, input, select, textarea { font: inherit; }
       const brand = el('div', 'head-brand');
       brand.appendChild(brandMark());
       brand.appendChild(el('div', 'head-brand-title', '智能答题王'));
-      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.9')));
+      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.10')));
       row.appendChild(brand);
       const accountPill = el('div', 'head-account-pill');
       this.headUserChip = el('button', 'head-user-chip');
@@ -5585,7 +5592,7 @@ button, input, select, textarea { font: inherit; }
       nameRow.appendChild(el('span', 'about-name', meta.name || '智能答题王'));
       nameRow.appendChild(el('span', 'brand-tag', meta.edition || '独立版'));
       info.appendChild(nameRow);
-      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.9'}`));
+      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.10'}`));
       head.appendChild(info);
       infoCard.appendChild(head);
       infoCard.appendChild(el('div', 'about-desc', meta.description || '原创独立实现的智能答题王。'));
