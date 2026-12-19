@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         智能答题王
 // @namespace    https://aitwo.icu/dt/independent
-// @version      2.7.6
+// @version      2.7.7
 // @description  全平台网课答题助手，一键解析当前页面试题并获取答案，支持作业 / 考试 / 章节测验的自动收录与答题。已适配【超星学习通、知到智慧树、中国大学MOOC、职教云·智慧职教、云班课、国家开放大学、广东开放大学、上海开放大学、江苏开放大学、云南开放大学、四川开放大学、云上河开、安徽继续教育、河南继续教育、武汉理工继续教育、东北财经大学成教、芯位教育、青书学堂、优课在线UOOC、西财在线、华医网、麦能网、良师在线、川农在线、成教云、电大中专、京人平台、北京联大学堂、绎通继教云、继教云、继教在线、学起Plus、日照专业技术人员继续教育、亿学宝、文顶在线、柠檬文才、春风雨、出头系统、云幕学苑、21tb、168网校、learnin、广西自考助学、UMU互动平台】等 40+ 平台，更多平台持续适配中... 答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。
 // @author       aitwo.icu
 // @license      MIT
 // @homepageURL  https://aitwo.icu/dt/
 // @supportURL   https://aitwo.icu/dt/feedback.html
-// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.6
+// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.7
 // @antifeature  payment  脚本包含积分充值与付费题库/AI 功能
 // @antifeature  membership  部分云端功能需要登录账号
 // @antifeature  tracking  答题结果会自动上传到 aitwo.icu 题库，可在设置中关闭
@@ -300,7 +300,7 @@
   App.meta = {
     name: '智能答题王',
     edition: '独立版',
-    version: '2.7.6',
+    version: '2.7.7',
     author: 'aitwo.icu',
     homepage: 'https://aitwo.icu/dt/',
     updateFile: 'independent.user.js',
@@ -1984,7 +1984,14 @@
       const filtered = all.filter((el) => {
         const t = textOf(el);
         if (t.length < 3) return false;
-        if (/option-item|optionItem|choice-item|choiceItem|answer-item|answerItem/i.test(String(el.className || ''))) return false;
+        // 国开 LMS 的纯文字材料/阅读理解说明节点 li.subject.text 没有作答控件，不是题目
+        const cn = String(el.className || '');
+        if (/\bsubject\b/.test(cn) && /\btext\b/.test(cn)) {
+          try {
+            if (!el.querySelector('textarea, input:not([type="hidden"]), select, [contenteditable="true"], .simditor, .matching-answer-box')) return false;
+          } catch {}
+        }
+        if (/option-item|optionItem|choice-item|choiceItem|answer-item|answerItem/i.test(cn)) return false;
         const controls = el.querySelectorAll('input[type="radio"], input[type="checkbox"], input[type="text"], textarea, [contenteditable="true"]');
         const hasControl = controls.length > 0;
         const optionRows = el.querySelectorAll('li, label, .option, .choice, [class*="option"], [class*="choice"]').length;
@@ -2292,6 +2299,25 @@
       return text.slice(0, 2000);
     }
 
+    studyContextFor(node) {
+      // 国开阅读理解/材料题：前面的 li.subject.text 是整组说明或阅读材料，需带入后续小题题干
+      let prev = node && node.previousElementSibling;
+      let guard = 0;
+      while (prev && guard++ < 30) {
+        const cn = String(prev.className || '');
+        if (/\bsubject\b/.test(cn) && /\btext\b/.test(cn)) {
+          let desc = '';
+          try {
+            const el = prev.querySelector('.subject-description, .summary-title') || prev;
+            desc = textOf(el).trim();
+          } catch {}
+          if (desc) return desc.slice(0, 800);
+        }
+        prev = prev.previousElementSibling;
+      }
+      return '';
+    }
+
     extractInputs(node) {
       const result = [];
       const seen = new Set();
@@ -2365,7 +2391,9 @@
         else if (it.kind === 'select' || it.kind === 'custom-select') inputKinds.push('select');
         else if (it.kind === 'editable' || it.kind === 'text') inputKinds.push('text');
       }
-      const stem = this.extractStem(node, options);
+      let stem = this.extractStem(node, options);
+      const contextText = this.studyContextFor(node);
+      if (contextText && !stem.includes(contextText)) stem = `${contextText} ${stem}`.slice(0, 2000);
       const classHint = `${node.className || ''} ${node.getAttribute ? node.getAttribute('data-type') || '' : ''}`;
       const hintText = `${classHint} ${stem.slice(0, 120)}`;
       let type = answer.inferType({ hint: hintText, inputKinds, options });
@@ -2373,6 +2401,15 @@
       const selectCount = inputs.filter((it) => it.kind === 'select' || it.kind === 'custom-select').length;
       const hasChoiceInput = inputKinds.some((k) => k === 'radio' || k === 'checkbox');
       if (selectCount > 1 || (selectCount === 1 && !hasChoiceInput)) type = '2';
+      // 国开 LMS 简答题容器 li.subject.short_answer + Simditor 富文本编辑器
+      let isShortAnswerRich = false;
+      try {
+        isShortAnswerRich = Boolean(
+          node.querySelector('textarea.short-answer-take, .simditor .simditor-body, textarea[sim-editor]') ||
+            /\bshort[_-]?answer\b/i.test(String(node.className || ''))
+        );
+      } catch {}
+      if (isShortAnswerRich && !selectCount) type = '4';
       const pageType = this.detectPageType();
       return {
         id: `dtq-${index + 1}`,
@@ -2539,6 +2576,96 @@
         if (val && !checked.some((i) => String(i.value) === val)) return false;
       }
       return true;
+    }
+
+    richHtmlIsEmpty(raw) {
+      const html = String(raw == null ? '' : raw);
+      if (/<img\b/i.test(html)) return false;
+      const plain = html
+        .replace(/<br\s*\/?>/gi, '')
+        .replace(/<[^>]*>/g, '')
+        .replace(/&nbsp;|&#160;|&#xa0;/gi, '')
+        .replace(/&lt;|&gt;|&amp;/gi, (m) => ({ '&lt;': '<', '&gt;': '>', '&amp;': '&' }[m] || ''))
+        .replace(/<[^>]*>/g, '')
+        .replace(/[\s\u00a0\u200b-\u200d\ufeff]+/g, '');
+      return !plain;
+    }
+
+    simditorFor(el) {
+      if (!el) return null;
+      try {
+        const inside = el.closest && el.closest('.simditor');
+        if (inside) return inside;
+        // Simditor 实际渲染时常把 .simditor 插到隐藏 textarea 后面（同级兄弟，而非包裹）
+        const check = (sib) => Boolean(sib && sib.nodeType === 1 && ((sib.matches && sib.matches('.simditor')) || (sib.querySelector && sib.querySelector('.simditor-body'))));
+        let sib = el.nextElementSibling;
+        for (let i = 0; sib && i < 3; i++, sib = sib.nextElementSibling) {
+          if (check(sib)) return sib.matches && sib.matches('.simditor') ? sib : sib.querySelector('.simditor');
+        }
+        sib = el.previousElementSibling;
+        for (let i = 0; sib && i < 3; i++, sib = sib.previousElementSibling) {
+          if (check(sib)) return sib.matches && sib.matches('.simditor') ? sib : sib.querySelector('.simditor');
+        }
+        const scope = el.closest && el.closest('li.subject, .subject, .answer-area-container, .answer-content');
+        if (scope) {
+          const wraps = scope.querySelectorAll('.simditor');
+          if (wraps.length === 1) return wraps[0];
+        }
+      } catch {}
+      return null;
+    }
+
+    simditorBodyFor(el) {
+      if (!el) return null;
+      try {
+        const wrap = (el.closest && el.closest('.simditor')) || this.simditorFor(el);
+        if (!wrap) return null;
+        return wrap.querySelector('.simditor-body, [contenteditable="true"]');
+      } catch {
+        return null;
+      }
+    }
+
+    textareaForSimditor(wrap) {
+      if (!wrap) return null;
+      try {
+        let ta = wrap.querySelector('textarea');
+        if (ta) return ta;
+        let sib = wrap.previousElementSibling;
+        for (let i = 0; sib && i < 3; i++, sib = sib.previousElementSibling) {
+          if (sib.tagName === 'TEXTAREA') return sib;
+        }
+        sib = wrap.nextElementSibling;
+        for (let i = 0; sib && i < 3; i++, sib = sib.nextElementSibling) {
+          if (sib.tagName === 'TEXTAREA') return sib;
+        }
+        const scope = wrap.closest && wrap.closest('li.subject, .subject, .answer-area-container, .answer-content');
+        if (scope) {
+          const list = Array.from(scope.querySelectorAll('textarea')).filter((t) => !t.closest('.simditor'));
+          if (list.length === 1) return list[0];
+        }
+      } catch {}
+      return null;
+    }
+
+    controlIsAnswered(ctrl) {
+      if (!ctrl || !ctrl.el) return false;
+      const el = ctrl.el;
+      if (ctrl.kind === 'editable') {
+        const body = this.simditorBodyFor(el) || el;
+        return !this.richHtmlIsEmpty(body.innerHTML != null ? body.innerHTML : body.textContent || '');
+      }
+      if (ctrl.kind === 'select' || ctrl.kind === 'custom-select') return this.selectValueIsAnswered(el);
+      if (ctrl.kind === 'textarea') {
+        const body = this.simditorBodyFor(el);
+        if (body) return !this.richHtmlIsEmpty(body.innerHTML != null ? body.innerHTML : body.textContent || '');
+        if (/short-answer-take|sim-editor/i.test(String(el.className || '') + ' ' + String(el.getAttribute && el.getAttribute('sim-editor') != null ? 'sim-editor' : ''))) {
+          return !this.richHtmlIsEmpty(el.value || el.innerHTML || '');
+        }
+        return String(el.value || '').trim().length > 0;
+      }
+      if (ctrl.kind === 'text' && el.readOnly) return false;
+      return String(el.value || '').trim().length > 0;
     }
 
     selectValueIsAnswered(el) {
@@ -2887,6 +3014,61 @@
       try {
         const ck = win.CKEDITOR && win.CKEDITOR.instances;
         if (ck && typeof ck === 'object') Object.keys(ck).forEach((k) => run(ck[k], 'ckeditor'));
+      } catch {}
+      // 国开 LMS 简答题使用 Simditor（.simditor > .simditor-body[contenteditable] + 隐藏 textarea）
+      try {
+        const wrappers = [];
+        if (node.matches && node.matches('.simditor')) wrappers.push(node);
+        node.querySelectorAll('.simditor').forEach((w) => {
+          if (!wrappers.includes(w)) wrappers.push(w);
+        });
+        wrappers.forEach((wrap) => {
+          const body = wrap.querySelector('.simditor-body, [contenteditable="true"]');
+          const ta = wrap.querySelector('textarea') || this.textareaForSimditor(wrap);
+          const inThis = !body || !ta || node.contains(wrap) || wrap.contains(node) || node.contains(body);
+          if (!inThis) return;
+          let usedApi = false;
+          try {
+            const $ = win.jQuery || win.$;
+            if ($ && typeof $ === 'function') {
+              let inst = null;
+              try {
+                inst = ta ? $(ta).data('simditor') : null;
+              } catch {}
+              if (!inst) {
+                try {
+                  inst = $(wrap).data('simditor');
+                } catch {}
+              }
+              if (inst && typeof inst.setValue === 'function') {
+                inst.setValue(html);
+                usedApi = true;
+              }
+            }
+          } catch {}
+          if (!usedApi && body) {
+            try {
+              body.innerHTML = html;
+            } catch {}
+          }
+          if (body) {
+            try {
+              const Ev = (win.Event) || Event;
+              body.dispatchEvent(new Ev('input', { bubbles: true, composed: true }));
+              try {
+                const KE = win.KeyboardEvent || KeyboardEvent;
+                body.dispatchEvent(new KE('keyup', { bubbles: true, key: ' ', code: 'Space' }));
+              } catch {}
+              body.dispatchEvent(new Ev('change', { bubbles: true }));
+            } catch {}
+          }
+          if (ta) {
+            try {
+              this.setNativeValue(ta, html);
+            } catch {}
+          }
+          hit = true;
+        });
       } catch {}
       return hit;
     }
@@ -3242,10 +3424,17 @@
           }
           this.syncRichEditors(q.element, text);
           const editables = controls.filter((c) => c.kind === 'editable');
-          if (editables.length) {
+          const simditorBodies = [];
+          try {
+            q.element.querySelectorAll('.simditor .simditor-body, .simditor [contenteditable="true"]').forEach((b) => {
+              if (!simditorBodies.includes(b)) simditorBodies.push(b);
+            });
+          } catch {}
+          const visibleBodies = editables.length ? editables.map((c) => c.el) : simditorBodies;
+          if (visibleBodies.length) {
             const needle = String(text).replace(/\s+/g, '').slice(0, 12);
-            const written = editables.some((c) => {
-              const actual = String(c.el.textContent || c.el.innerText || '').replace(/\s+/g, '');
+            const written = visibleBodies.some((body) => {
+              const actual = String(body.textContent || body.innerText || '').replace(/\s+/g, '');
               return !needle || actual.includes(needle);
             });
             if (!written) return { applied: false, reason: '富文本编辑器未写入，请手动粘贴答案' };
@@ -3293,12 +3482,7 @@
       }
       if (type === '2' || type === '4') {
         if (!controls.length) return false;
-        return controls.every((c) => {
-          if (c.kind === 'editable') return String(c.el.textContent || '').trim().length > 0;
-          if (c.kind === 'select' || c.kind === 'custom-select') return this.selectValueIsAnswered(c.el);
-          if (c.kind === 'text' && c.el.readOnly) return false;
-          return String(c.el.value || '').trim().length > 0;
-        });
+        return controls.every((c) => this.controlIsAnswered(c));
       }
       return false;
     }
@@ -4584,7 +4768,7 @@ button, input, select, textarea { font: inherit; }
       const brand = el('div', 'head-brand');
       brand.appendChild(brandMark());
       brand.appendChild(el('div', 'head-brand-title', '智能答题王'));
-      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.6')));
+      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.7')));
       row.appendChild(brand);
       const accountPill = el('div', 'head-account-pill');
       this.headUserChip = el('button', 'head-user-chip');
@@ -5338,7 +5522,7 @@ button, input, select, textarea { font: inherit; }
       nameRow.appendChild(el('span', 'about-name', meta.name || '智能答题王'));
       nameRow.appendChild(el('span', 'brand-tag', meta.edition || '独立版'));
       info.appendChild(nameRow);
-      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.6'}`));
+      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.7'}`));
       head.appendChild(info);
       infoCard.appendChild(head);
       infoCard.appendChild(el('div', 'about-desc', meta.description || '原创独立实现的智能答题王。'));
