@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         智能答题王
 // @namespace    https://aitwo.icu/dt/independent
-// @version      2.7.3
+// @version      2.7.4
 // @description  全平台网课答题助手，一键解析当前页面试题并获取答案，支持作业 / 考试 / 章节测验的自动收录与答题。已适配【超星学习通、知到智慧树、中国大学MOOC、职教云·智慧职教、云班课、国家开放大学、广东开放大学、上海开放大学、江苏开放大学、云南开放大学、四川开放大学、云上河开、安徽继续教育、河南继续教育、武汉理工继续教育、东北财经大学成教、芯位教育、青书学堂、优课在线UOOC、西财在线、华医网、麦能网、良师在线、川农在线、成教云、电大中专、京人平台、北京联大学堂、绎通继教云、继教云、继教在线、学起Plus、日照专业技术人员继续教育、亿学宝、文顶在线、柠檬文才、春风雨、出头系统、云幕学苑、21tb、168网校、learnin、广西自考助学、UMU互动平台】等 40+ 平台，更多平台持续适配中... 答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。
 // @author       aitwo.icu
 // @license      MIT
 // @homepageURL  https://aitwo.icu/dt/
 // @supportURL   https://aitwo.icu/dt/feedback.html
-// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.3
+// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.4
 // @antifeature  payment  脚本包含积分充值与付费题库/AI 功能
 // @antifeature  membership  部分云端功能需要登录账号
 // @antifeature  tracking  答题结果会自动上传到 aitwo.icu 题库，可在设置中关闭
@@ -300,7 +300,7 @@
   App.meta = {
     name: '智能答题王',
     edition: '独立版',
-    version: '2.7.3',
+    version: '2.7.4',
     author: 'aitwo.icu',
     homepage: 'https://aitwo.icu/dt/',
     updateFile: 'independent.user.js',
@@ -1867,6 +1867,10 @@
     return utils.normalizeText(el.innerText || el.textContent || '');
   }
 
+  function waitMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
   function isVisible(el) {
     if (!el) return false;
     if (typeof el.getBoundingClientRect !== 'function') return true;
@@ -1909,8 +1913,12 @@
 
   function cleanOptionText(text, letter) {
     let s = utils.normalizeText(text);
+    // 只剥离带分隔符的选项前缀，避免把 "B. by asking a question" 清洗成 "y asking a question"
+    if (letter) {
+      const safeLetter = String(letter).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      s = s.replace(new RegExp(`^${safeLetter}(?:\\s*[\\.、．)）:：]\\s*|\\s+)`, 'i'), '');
+    }
     s = s.replace(/^[A-HＡ-Ｈ]\s*[\.、．)）:：]\s*/i, '');
-    if (letter) s = s.replace(new RegExp(`^${letter}\\s*[\\.、．)）:：]?\\s*`, 'i'), '');
     return s.trim();
   }
 
@@ -2250,9 +2258,17 @@
         result.push(frame ? { el, kind, frame } : { el, kind });
       };
       node.querySelectorAll('textarea').forEach((el) => push(el, 'textarea'));
+      // 国开 LMS 等平台的下拉框是 Vue 自定义组件 .custom-select（input.select-input + .select-item），
+      // 不是原生 <select>，必须把宿主组件本身作为下拉控件，不能当普通文本框直接写 value
+      node.querySelectorAll('.custom-select').forEach((host) => {
+        if (!host.querySelector('input.select-input, input')) return;
+        push(host, 'custom-select');
+      });
       node.querySelectorAll('select').forEach((el) => push(el, 'select'));
       node.querySelectorAll('input').forEach((el) => {
+        if (el.closest && el.closest('.custom-select')) return;
         const type = String(el.getAttribute('type') || 'text').toLowerCase();
+        if (el.readOnly) return;
         if (type === 'text' || type === 'number' || !el.getAttribute('type')) push(el, 'text');
       });
       node.querySelectorAll('[contenteditable="true"], [contenteditable=""]').forEach((el) => push(el, 'editable'));
@@ -2298,7 +2314,7 @@
       node.querySelectorAll('input[type="checkbox"]').forEach(() => inputKinds.push('checkbox'));
       for (const it of inputs) {
         if (it.kind === 'textarea') inputKinds.push('textarea');
-        else if (it.kind === 'select') inputKinds.push('select');
+        else if (it.kind === 'select' || it.kind === 'custom-select') inputKinds.push('select');
         else if (it.kind === 'editable' || it.kind === 'text') inputKinds.push('text');
       }
       const stem = this.extractStem(node, options);
@@ -2306,7 +2322,7 @@
       const hintText = `${classHint} ${stem.slice(0, 120)}`;
       let type = answer.inferType({ hint: hintText, inputKinds, options });
       // 下拉选择式完形填空 / 完成句子：虽然题干可能给出 A-E 选项，但作答控件是多个 select
-      const selectCount = inputs.filter((it) => it.kind === 'select').length;
+      const selectCount = inputs.filter((it) => it.kind === 'select' || it.kind === 'custom-select').length;
       const hasChoiceInput = inputKinds.some((k) => k === 'radio' || k === 'checkbox');
       if (selectCount > 1 || (selectCount === 1 && !hasChoiceInput)) type = '2';
       const pageType = this.detectPageType();
@@ -2373,8 +2389,55 @@
       return !text || /^(请选择|请选择答案|请选择选项|选择|请选|--+|—+|-+|please\s*select|select)$/i.test(text);
     }
 
+    isCustomSelect(el) {
+      return Boolean(el && el.classList && el.classList.contains('custom-select'));
+    }
+
+    customSelectInput(host) {
+      return host ? host.querySelector('input.select-input, input') : null;
+    }
+
+    customSelectItems(host) {
+      if (!host) return [];
+      const list = [];
+      const seen = new Set();
+      const add = (n) => {
+        if (!n || seen.has(n)) return;
+        const label = textOf(n).trim();
+        if (!label || /^(无匹配数据|暂无数据|无数据)$/.test(label)) return;
+        seen.add(n);
+        list.push({ el: n, label });
+      };
+      host.querySelectorAll('.select-dropdown .select-item, .select-item').forEach(add);
+      // 兼容把下拉面板 teleport 到 body 的自定义组件
+      const input = this.customSelectInput(host);
+      const panelId = input && (input.getAttribute('aria-controls') || input.getAttribute('aria-owns'));
+      if (panelId) {
+        try {
+          const panel = host.ownerDocument && host.ownerDocument.getElementById(panelId);
+          if (panel) panel.querySelectorAll('.select-item, [role="option"]').forEach(add);
+        } catch {}
+      }
+      return list;
+    }
+
+    customSelectSelectedLabel(host) {
+      if (!host) return '';
+      const input = this.customSelectInput(host);
+      let val = input ? String(input.value == null ? '' : input.value).trim() : '';
+      if (this.isSelectPlaceholderText(val)) {
+        const sel = host.querySelector('.select-item.selected, .select-item.active, .select-item.is-selected, .select-value, .selected-item');
+        val = sel ? textOf(sel).trim() : '';
+      }
+      return this.isSelectPlaceholderText(val) ? '' : val;
+    }
+
     selectValueIsAnswered(el) {
-      if (!el || String(el.tagName || '').toUpperCase() !== 'SELECT') return false;
+      if (!el) return false;
+      if (this.isCustomSelect(el)) {
+        return Boolean(this.customSelectSelectedLabel(el));
+      }
+      if (String(el.tagName || '').toUpperCase() !== 'SELECT') return false;
       const opts = Array.from(el.options || []);
       const idx = Number(el.selectedIndex);
       if (!(idx >= 0 && idx < opts.length)) return false;
@@ -2386,7 +2449,76 @@
     }
 
     selectRealOptions(el) {
+      if (this.isCustomSelect(el)) {
+        return this.customSelectItems(el)
+          .filter((it) => !this.isSelectPlaceholderText(it.label))
+          .map((it) => ({
+            value: it.label,
+            textContent: it.label,
+            innerText: it.label,
+            el: it.el,
+          }));
+      }
       return Array.from((el && el.options) || []).filter((o) => !this.isSelectPlaceholderText(textOf(o).trim()));
+    }
+
+    selectControlMatchesOption(el, opt) {
+      if (!el || !opt) return false;
+      const norm = (s) => utils.normalizeKeyText(String(s || '')).toLowerCase();
+      const target = norm(textOf(opt) || opt.value || '');
+      if (!target) return false;
+      const sameText = (a, b) => {
+        if (!a || !b) return false;
+        if (a === b) return true;
+        // 选项可能带 "A." / "A、" 前缀或只有字母
+        const strip = (s) => s.replace(/^[a-z]\s*[\.、．:：)）]\s*/i, '').trim();
+        const sa = strip(a);
+        const sb = strip(b);
+        return sa === sb || (sa.length >= 3 && sb.length >= 3 && (sa.includes(sb) || sb.includes(sa)));
+      };
+      if (this.isCustomSelect(el)) {
+        const cur = norm(this.customSelectSelectedLabel(el));
+        return sameText(cur, target);
+      }
+      const idx = Number(el.selectedIndex);
+      const curOpt = idx >= 0 && el.options ? el.options[idx] : null;
+      if (opt.el && curOpt === opt.el) return true;
+      const curTxt = norm(curOpt ? textOf(curOpt) : '');
+      const curVal = norm(el.value);
+      return sameText(curTxt, target) || sameText(curVal, norm(opt.value)) || (curVal && curVal === norm(opt.value));
+    }
+
+    async clickCustomSelectOption(host, opt) {
+      const itemEl = opt && opt.el;
+      const input = this.customSelectInput(host);
+      if (!itemEl || !input) return false;
+      const win = host.ownerDocument && host.ownerDocument.defaultView;
+      try {
+        if (win && win.focus) win.focus();
+        input.focus();
+      } catch {}
+      try {
+        if (win && win.FocusEvent) input.dispatchEvent(new win.FocusEvent('focus'));
+        else input.dispatchEvent(new FocusEvent('focus'));
+      } catch {}
+      await waitMs(50);
+      try {
+        if (typeof itemEl.click === 'function') itemEl.click();
+        else {
+          const Ev = (win && win.MouseEvent) || MouseEvent;
+          itemEl.dispatchEvent(new Ev('click', { bubbles: true, cancelable: true, view: win || window }));
+        }
+      } catch {}
+      await waitMs(60);
+      const ok = this.selectControlMatchesOption(host, opt);
+      if (!ok) {
+        // 没选中时把展开的下拉关掉，避免遮挡后续题目
+        try {
+          input.blur();
+          if (host.ownerDocument && host.ownerDocument.body) host.ownerDocument.body.click();
+        } catch {}
+      }
+      return ok;
     }
 
     matchSelectOption(el, raw) {
@@ -2449,23 +2581,35 @@
       return list;
     }
 
-    fillSelectControls(selects, canonical) {
+    async fillSelectControls(selects, canonical) {
       const items = this.splitBlankSelectItems(canonical, selects);
       let filled = 0;
       for (let i = 0; i < selects.length; i++) {
         const item = items[i] != null ? items[i] : '';
-        let opt = this.matchSelectOption(selects[i].el, item);
+        const ctrl = selects[i];
+        const el = ctrl && ctrl.el;
+        if (!el) continue;
+        let opt = this.matchSelectOption(el, item);
         if (!opt) {
           const lm = String(item).trim().match(/^([A-Za-z])(?:$|[\s\.、．)）:：])/);
           if (lm) {
-            const opts = this.selectRealOptions(selects[i].el);
+            const opts = this.selectRealOptions(el);
             const idx = lm[1].toUpperCase().charCodeAt(0) - 65;
             if (idx >= 0 && idx < opts.length) opt = opts[idx];
           }
         }
         if (!opt) continue;
-        this.setNativeValue(selects[i].el, opt.value);
-        if (this.selectValueIsAnswered(selects[i].el)) filled++;
+        if (this.selectControlMatchesOption(el, opt)) {
+          filled++;
+          continue;
+        }
+        if (this.isCustomSelect(el)) {
+          await this.clickCustomSelectOption(el, opt);
+        } else {
+          this.setNativeValue(el, opt.value);
+          await waitMs(25);
+        }
+        if (this.selectControlMatchesOption(el, opt)) filled++;
       }
       return filled;
     }
@@ -2798,7 +2942,7 @@
       return { applied: false, reason: '匹配题拖拽失败，请手动匹配' };
     }
 
-    applyAnswer(q, rawAnswer) {
+    async applyAnswer(q, rawAnswer) {
       const canonical = answer.normalizeAnswer(q, rawAnswer);
       if (!canonical.length) return { applied: false, reason: '答案为空' };
       if (String(q.type || '') === 'matching' || (q.matching && Array.isArray(q.matching.rows))) {
@@ -2806,7 +2950,7 @@
       }
       const type = String(q.type || '0');
       const controls = (q.inputs || []).filter((it) => it && it.el);
-      const selectControls = controls.filter((c) => c.kind === 'select');
+      const selectControls = controls.filter((c) => c.kind === 'select' || c.kind === 'custom-select');
       if (selectControls.length) {
         const fillCanonical = canonical.map((item) => {
           try {
@@ -2817,11 +2961,11 @@
           } catch {}
           return item;
         });
-        const filled = this.fillSelectControls(selectControls, fillCanonical);
-        if (selectControls.every((c) => this.selectValueIsAnswered(c.el))) {
+        const filled = await this.fillSelectControls(selectControls, fillCanonical);
+        if (filled === selectControls.length && selectControls.every((c) => this.selectValueIsAnswered(c.el))) {
           return { applied: true, mode: 'fill', count: filled };
         }
-        return { applied: false, reason: '下拉选项未能匹配答案，请手动选择' };
+        return { applied: false, reason: `下拉选项仅填入 ${filled}/${selectControls.length} 项，请手动选择` };
       }
 
       if (type === '0' || type === '1' || type === '3') {
@@ -2954,7 +3098,7 @@
       }
       const selectedRe = /(?:^|[\s_-])(?:checked|selected|active|chosen|is-checked|is-selected)(?:$|[\s_-])/i;
       const controls = (q.inputs || []).filter((it) => it && it.el);
-      const selectControls = controls.filter((c) => c.kind === 'select');
+      const selectControls = controls.filter((c) => c.kind === 'select' || c.kind === 'custom-select');
       if (selectControls.length) return selectControls.every((c) => this.selectValueIsAnswered(c.el));
       if (type === '0' || type === '1' || type === '3') {
         const options = Array.isArray(q && q.options) ? q.options : [];
@@ -2979,7 +3123,8 @@
         if (!controls.length) return false;
         return controls.every((c) => {
           if (c.kind === 'editable') return String(c.el.textContent || '').trim().length > 0;
-          if (c.kind === 'select') return this.selectValueIsAnswered(c.el);
+          if (c.kind === 'select' || c.kind === 'custom-select') return this.selectValueIsAnswered(c.el);
+          if (c.kind === 'text' && c.el.readOnly) return false;
           return String(c.el.value || '').trim().length > 0;
         });
       }
@@ -4267,7 +4412,7 @@ button, input, select, textarea { font: inherit; }
       const brand = el('div', 'head-brand');
       brand.appendChild(brandMark());
       brand.appendChild(el('div', 'head-brand-title', '智能答题王'));
-      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.3')));
+      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.4')));
       row.appendChild(brand);
       const accountPill = el('div', 'head-account-pill');
       this.headUserChip = el('button', 'head-user-chip');
@@ -5021,7 +5166,7 @@ button, input, select, textarea { font: inherit; }
       nameRow.appendChild(el('span', 'about-name', meta.name || '智能答题王'));
       nameRow.appendChild(el('span', 'brand-tag', meta.edition || '独立版'));
       info.appendChild(nameRow);
-      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.3'}`));
+      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.4'}`));
       head.appendChild(info);
       infoCard.appendChild(head);
       infoCard.appendChild(el('div', 'about-desc', meta.description || '原创独立实现的智能答题王。'));
